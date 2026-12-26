@@ -45,7 +45,9 @@ class InfuseSensor(InfuseEntity, SensorEntity):
         if not data:
             return None
         if self._key == "progress":
-            return data.progress
+            # Whole steps: every change is a recorder row.
+            return round(data.progress) if data.progress is not None else None
         if self._key == "remaining":
-            return round(data.remaining_seconds / 60, 1) if data.remaining_seconds is not None else None
+            # Round down so "below: 5" still triggers as soon as 5:00 is passed.
+            return int(data.remaining_seconds // 60) if data.remaining_seconds is not None else None
         return data.latency_ms

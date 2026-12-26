@@ -280,3 +280,26 @@ async def test_hostname_entry_recovers_and_keeps_its_hostname(hass):
         names.assert_awaited_once_with("192.0.2.5")
         assert hass.data["infuse"][entry.entry_id].client.endpoint == ("appletv.lan", 59901)
         assert player(hass).state == "idle"
+
+
+async def test_recorder_volume_during_playback(hass, freezer):
+    """Tenths of a percent or minute would write a row on nearly every poll."""
+    entry = add_entry(hass)
+    changes = {}
+
+    def count(event):
+        entity_id = event.data["entity_id"]
+        changes[entity_id] = changes.get(entity_id, 0) + 1
+
+    with patch(API, new_callable=AsyncMock, return_value=Playback("playing", 0, 7200, MOVIE)) as api:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        hass.bus.async_listen(EVENT_STATE_CHANGED, count)
+        for poll in range(1, 721):  # One hour at the default interval.
+            freezer.tick(5)
+            api.return_value = Playback("playing", poll * 5.0, 7200, MOVIE)
+            await hass.data["infuse"][entry.entry_id].async_refresh()
+        await hass.async_block_till_done()
+    assert hass.states.get("sensor.tv_progress").state == "50"
+    assert hass.states.get("sensor.tv_time_remaining").state == "60"
+    assert changes == {"sensor.tv_progress": 50, "sensor.tv_time_remaining": 60}
