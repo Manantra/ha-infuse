@@ -65,11 +65,7 @@ class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if error:
                     errors["base"] = error
                 else:
-                    if any(
-                        current.data.get(CONF_HOST, "").lower() == host.lower()
-                        and current.data.get(CONF_PORT) == port
-                        for current in self._async_current_entries()
-                    ):
+                    if self._endpoint_in_use(None, host, port):
                         return self.async_abort(reason="already_configured")
                     await self.async_set_unique_id(f"manual:{host.lower()}:{port}")
                     self._abort_if_unique_id_configured()
@@ -121,6 +117,9 @@ class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured(
             updates={CONF_HOST: host, CONF_PORT: port}, reload_on_update=False,
         )
+        # Checked last: this service's own entry must still save its new port.
+        if self._endpoint_in_use(None, host, port):
+            return self.async_abort(reason="already_configured")
         self.context["title_placeholders"] = {"name": name}
         return await self.async_step_confirm()
 
@@ -194,8 +193,10 @@ class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             },
         )
 
-    def _reconfigure_endpoint_in_use(self, entry_id: str, host: str, port: int) -> bool:
+    def _endpoint_in_use(self, entry_id: str | None, host: str, port: int) -> bool:
         """Reject a device claimed by another entry, including a recovered port.
+
+        Pass entry_id=None to check every entry when adding a new device.
 
         Bonjour recovery updates the live client's endpoint independently of
         its saved config entry. Check both to avoid binding two entries to one
@@ -233,13 +234,13 @@ class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             port = user_input[CONF_PORT]
             if not host or "/" in host or "://" in host:
                 errors["base"] = "invalid_host"
-            elif self._reconfigure_endpoint_in_use(entry.entry_id, host, port):
+            elif self._endpoint_in_use(entry.entry_id, host, port):
                 errors["base"] = "already_configured"
             else:
                 error = await self._test_connection(host, port)
                 if error:
                     errors["base"] = error
-                elif self._reconfigure_endpoint_in_use(entry.entry_id, host, port):
+                elif self._endpoint_in_use(entry.entry_id, host, port):
                     # Discovery may rebind another coordinator while awaiting
                     # the network validation. Check again before persisting.
                     errors["base"] = "already_configured"

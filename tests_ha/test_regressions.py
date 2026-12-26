@@ -125,3 +125,19 @@ async def test_reload_activates_cards_after_legacy_resource_was_removed(hass):
         urls = [item["url"] for item in resources.async_items()]
         assert len(urls) == 1
         assert urls[0].startswith("/api/infuse/cards/infuse-dashboard-cards.js?v=")
+
+
+async def test_recovered_port_is_not_offered_as_a_second_device(hass):
+    """The saved port is outdated after recovery; compare the live one too."""
+    entry = add_entry(hass)
+    with patch(API, new_callable=AsyncMock, return_value=IDLE):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        hass.data["infuse"][entry.entry_id].client.update_endpoint("127.0.0.1", 59950)
+        result = await discover(hass, 59950)
+        assert (result["type"], result["reason"]) == ("abort", "already_configured")
+
+        form = await hass.config_entries.flow.async_init("infuse", context={"source": "user"})
+        result = await hass.config_entries.flow.async_configure(
+            form["flow_id"], {"host": "127.0.0.1", "port": 59950, "name": "Copy"},
+        )
+        assert (result["type"], result["reason"]) == ("abort", "already_configured")
