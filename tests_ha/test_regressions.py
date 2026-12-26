@@ -369,3 +369,30 @@ async def test_poster_language_defaults_to_home_assistant(hass, configured, expe
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         assert tmdb.await_args.args[3] == expected
+
+
+@pytest.mark.parametrize(("position", "following", "gap", "expected"), [
+    (95, IDLE, 5, 1),
+    (50, IDLE, 5, 0),
+    (95, Playback("playing", 0, 100, InfuseItem(kind="movie", tmdb_id="2", title="Next")), 5, 1),
+    (95, Playback("paused", 96, 100, MOVIE), 5, 0),
+    (95, IDLE, 3600, 0),  # Infuse was suspended; do not fire an hour later.
+])
+async def test_finished_event(hass, freezer, position, following, gap, expected):
+    entry = add_entry(hass)
+    finished, idle = [], []
+    hass.bus.async_listen("infuse_playback_finished", finished.append)
+    hass.bus.async_listen("infuse_playback_idle", idle.append)
+    with patch(API, new_callable=AsyncMock, return_value=Playback("playing", position, 100, MOVIE)) as api:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        freezer.tick(gap)
+        api.return_value = following
+        await hass.data["infuse"][entry.entry_id].async_refresh()
+        await hass.async_block_till_done()
+    assert len(finished) == expected
+    if finished:
+        assert finished[0].data["title"] == "Demo"
+        assert finished[0].data["tmdb_id"] == "1"
+    if idle:
+        assert idle[0].data["title"] is None
+        assert idle[0].data["previous_title"] == "Demo"

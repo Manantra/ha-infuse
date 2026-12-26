@@ -31,3 +31,9 @@ EVENT_PLAYBACK_STARTED = "infuse_playback_started"
 EVENT_PLAYBACK_PAUSED = "infuse_playback_paused"
 EVENT_PLAYBACK_RESUMED = "infuse_playback_resumed"
 EVENT_PLAYBACK_IDLE = "infuse_playback_idle"
+EVENT_PLAYBACK_FINISHED = "infuse_playback_finished"
+
+# A title counts as finished when it ends after this progress; credits are skipped.
+FINISHED_PERCENT = 90
+# Older snapshots do not tell when a suspended app really stopped playing.
+FINISHED_MAX_GAP_SECONDS = 300

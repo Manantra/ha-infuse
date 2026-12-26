@@ -24,8 +24,9 @@ from .unicast_discovery import async_discover_unicast_services, async_resolve_un
 from .const import (
     CONF_DISCOVERY_NAME, CONF_HOST, CONF_LANGUAGE, CONF_PORT, CONF_TMDB_TOKEN,
     DOMAIN, default_language,
-    EVENT_MEDIA_CHANGED, EVENT_PLAYBACK_IDLE, EVENT_PLAYBACK_PAUSED,
+    EVENT_MEDIA_CHANGED, EVENT_PLAYBACK_FINISHED, EVENT_PLAYBACK_IDLE, EVENT_PLAYBACK_PAUSED,
     EVENT_PLAYBACK_RESUMED, EVENT_PLAYBACK_STARTED, EVENT_STATE_CHANGED,
+    FINISHED_MAX_GAP_SECONDS, FINISHED_PERCENT,
 )
 from .metadata import fetch_tmdb_artwork
 from .model import InfuseInvalidResponse, Playback
@@ -302,6 +303,7 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
             if self.last_connection_error is not None:
                 self.last_resolution = "original_port_recovered"
         self.last_connection_error = None
+        measured_before = self.position_measured_at
         self.position_measured_at = datetime.now(timezone.utc)
         self.last_successful_contact = self.position_measured_at.isoformat(timespec="seconds")
 
@@ -339,7 +341,11 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
                         )
 
         if previous is not None:
-            self._emit_events(previous, current)
+            gap = (
+                (self.position_measured_at - measured_before).total_seconds()
+                if measured_before else 0.0
+            )
+            self._emit_events(previous, current, gap)
         return current
 
     def _remove_artwork_task(
@@ -381,7 +387,7 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
         ):
             self.async_set_updated_data(replace(snapshot, artwork_url=artwork))
 
-    def _emit_events(self, previous: Playback, current: Playback) -> None:
+    def _emit_events(self, previous: Playback, current: Playback, gap: float = 0.0) -> None:
         old_item = previous.item.identity if previous.item else None
         new_item = current.item.identity if current.item else None
         context = {
@@ -392,6 +398,26 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
             "series_title": current.item.series_title if current.item else None,
             "tmdb_id": current.item.tmdb_id if current.item else None,
         }
+        # Stopping clears the title, so also say what was playing before.
+        old = previous.item
+        before = {
+            "title": old.title if old else None,
+            "series_title": old.series_title if old else None,
+            "tmdb_id": old.tmdb_id if old else None,
+        }
+        context.update({f"previous_{key}": value for key, value in before.items()})
+        if (
+            old is not None and old_item != new_item
+            and (previous.progress or 0) >= FINISHED_PERCENT
+            and gap <= FINISHED_MAX_GAP_SECONDS
+        ):
+            self.hass.bus.async_fire(EVENT_PLAYBACK_FINISHED, {
+                "config_entry_id": self.entry.entry_id,
+                "device_name": self.entry.title,
+                **before,
+                "kind": old.kind, "season": old.season, "episode": old.episode,
+                "progress": previous.progress,
+            })
         if old_item != new_item:
             self.hass.bus.async_fire(EVENT_MEDIA_CHANGED, context)
         if previous.state == current.state:
