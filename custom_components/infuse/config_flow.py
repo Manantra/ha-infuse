@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 
 import aiohttp
@@ -15,7 +16,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 
 from .api import InfuseClient
-from .discovery import async_resolve_endpoint
+from .discovery import async_resolve_endpoint, async_resolve_host_ip
 from .const import (
     CONF_CLEAR_TMDB_TOKEN, CONF_DISCOVERY_NAME, CONF_HOST, CONF_LANGUAGE,
     CONF_NAME, CONF_POLL_INTERVAL, CONF_PORT, CONF_TMDB_TOKEN,
@@ -40,6 +41,18 @@ async def _tmdb_token_errors(hass, user_input: dict) -> dict[str, str]:
     if token and await tmdb_refuses_token(async_get_clientsession(hass), token):
         return {CONF_TMDB_TOKEN: "invalid_tmdb_token"}
     return {}
+
+
+async def _same_host(first: str, second: str) -> bool:
+    """Compare hosts, resolving a name only if the other side may be its address."""
+    if first.casefold() == second.casefold():
+        return True
+    try:
+        if ipaddress.ip_address(first) and ipaddress.ip_address(second):
+            return False
+    except ValueError:
+        pass
+    return await async_resolve_host_ip(first) == await async_resolve_host_ip(second)
 
 
 class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -79,12 +92,15 @@ class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if error:
                     errors["base"] = error
                 else:
-                    if self._endpoint_in_use(None, host, port):
+                    if await self._endpoint_in_use(None, host, port):
                         return self.async_abort(reason="already_configured")
                     await self.async_set_unique_id(f"manual:{host.lower()}:{port}")
                     self._abort_if_unique_id_configured()
                     errors = await _tmdb_token_errors(self.hass, user_input)
                     if not errors:
+                        # Another entry may have recovered onto it meanwhile.
+                        if await self._endpoint_in_use(None, host, port):
+                            return self.async_abort(reason="already_configured")
                         return self.async_create_entry(
                             title=user_input[CONF_NAME].strip() or "Infuse",
                             data={CONF_HOST: host, CONF_PORT: port},
@@ -134,7 +150,7 @@ class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             updates={CONF_HOST: host, CONF_PORT: port}, reload_on_update=False,
         )
         # Checked last: this service's own entry must still save its new port.
-        if self._endpoint_in_use(None, host, port):
+        if await self._endpoint_in_use(None, host, port):
             return self.async_abort(reason="already_configured")
         self.context["title_placeholders"] = {"name": name}
         return await self.async_step_confirm()
@@ -187,6 +203,8 @@ class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             else:
                 errors = await _tmdb_token_errors(self.hass, user_input)
             if not errors:
+                if await self._endpoint_in_use(None, *preferred):
+                    return self.async_abort(reason="already_configured")
                 info[CONF_HOST], info[CONF_PORT] = preferred
                 return self.async_create_entry(
                     title=info[CONF_NAME],
@@ -211,7 +229,7 @@ class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             },
         )
 
-    def _endpoint_in_use(self, entry_id: str | None, host: str, port: int) -> bool:
+    async def _endpoint_in_use(self, entry_id: str | None, host: str, port: int) -> bool:
         """Reject a device claimed by another entry, including a recovered port.
 
         Pass entry_id=None to check every entry when adding a new device.
@@ -220,22 +238,19 @@ class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         its saved config entry. Check both to avoid binding two entries to one
         Infuse player after a port change.
         """
-        normalized_host = host.casefold()
-        if any(
-            current.entry_id != entry_id
-            and current.data.get(CONF_HOST, "").casefold() == normalized_host
-            and current.data.get(CONF_PORT) == port
-            for current in self._async_current_entries()
-        ):
-            return True
         loaded = getattr(self.hass, "data", {}).get(DOMAIN, {})
-        return any(
-            other_id != entry_id
-            and (endpoint := coordinator.client.endpoint)
-            and endpoint[0].casefold() == normalized_host
-            and endpoint[1] == port
-            for other_id, coordinator in loaded.items()
-        )
+        used = [
+            (current.data.get(CONF_HOST, ""), current.data.get(CONF_PORT))
+            for current in self._async_current_entries() if current.entry_id != entry_id
+        ]
+        used += [
+            coordinator.client.endpoint
+            for other_id, coordinator in loaded.items() if other_id != entry_id
+        ]
+        for used_host, used_port in used:
+            if used_port == port and await _same_host(used_host, host):
+                return True
+        return False
 
     async def async_step_reconfigure(self, user_input: dict | None = None) -> FlowResult:
         """Update a validated endpoint without replacing the config entry/entities.
@@ -252,13 +267,13 @@ class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             port = user_input[CONF_PORT]
             if not host or "/" in host or "://" in host:
                 errors["base"] = "invalid_host"
-            elif self._endpoint_in_use(entry.entry_id, host, port):
+            elif await self._endpoint_in_use(entry.entry_id, host, port):
                 errors["base"] = "already_configured"
             else:
                 error = await self._test_connection(host, port)
                 if error:
                     errors["base"] = error
-                elif self._endpoint_in_use(entry.entry_id, host, port):
+                elif await self._endpoint_in_use(entry.entry_id, host, port):
                     # Discovery may rebind another coordinator while awaiting
                     # the network validation. Check again before persisting.
                     errors["base"] = "already_configured"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import logging
@@ -103,8 +104,20 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
         endpoint = self.entry.data[CONF_HOST], self.entry.data[CONF_PORT]
         if endpoint == self.client.endpoint:
             return True
-        reachable = await self._async_probe_endpoint(endpoint, "config_entry", set())
+        before = self.client.endpoint
+
+        def is_current() -> bool:
+            """False once a newer entry update, recovery or announcement won."""
+            return self.client.endpoint == before and endpoint == (
+                self.entry.data[CONF_HOST], self.entry.data[CONF_PORT],
+            )
+
+        reachable = await self._async_probe_endpoint(
+            endpoint, "config_entry", set(), is_current=is_current,
+        )
         if reachable is None:
+            if not is_current():
+                return True
             if self.last_update_success:
                 # A stale announcement must not replace a working endpoint.
                 return True
@@ -145,7 +158,8 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
             for name in sorted(names):
                 if self._unloading:
                     return
-                address = await async_resolve_host_ip(self.client.endpoint[0])
+                before = self.client.endpoint
+                address = await async_resolve_host_ip(before[0])
                 endpoint = self._keep_hostname(address, await async_resolve_endpoint(
                     self.hass, name, address, fresh=False,
                 ))
@@ -165,6 +179,10 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
                     await InfuseClient(self.session, *endpoint).get_now_playing()
                 except (aiohttp.ClientError, TimeoutError, OSError, ValueError, InfuseInvalidResponse):
                     _LOGGER.debug("Ignoring unreachable Infuse Bonjour service %s", name)
+                    continue
+                if self.client.endpoint != before:
+                    # Superseded while validating; look this service up again.
+                    self._bonjour_pending.add(name)
                     continue
                 changed = self._update_endpoint(endpoint)
                 self._service_name = name
@@ -198,8 +216,13 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
     async def _async_probe_endpoint(
         self, endpoint: tuple[str, int] | None, resolution: str,
         tried: set[tuple[str, int]], address: str | None = None,
+        *, is_current: Callable[[], bool] | None = None,
     ) -> Playback | None:
-        """Probe candidate independently; never replace a working endpoint with a stale one."""
+        """Probe candidate independently; never replace a working endpoint with a stale one.
+
+        Several tasks may probe at once. is_current tells whether this result
+        is still wanted or was superseded while waiting for the network.
+        """
         endpoint = self._keep_hostname(address, endpoint)
         if endpoint is None or endpoint in tried:
             return None
@@ -207,6 +230,8 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
         try:
             playback = await InfuseClient(self.session, *endpoint).get_now_playing()
         except (aiohttp.ClientError, TimeoutError, OSError, ValueError, InfuseInvalidResponse):
+            return None
+        if is_current is not None and not is_current():
             return None
         self._update_endpoint(endpoint)
         self.last_resolution = resolution
@@ -241,20 +266,29 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
             ) from original_error
         self._last_rediscovery = monotonic()
         self.recovery_attempts += 1
-        tried: set[tuple[str, int]] = {self.client.endpoint}
+        failed = self.client.endpoint
+        tried: set[tuple[str, int]] = {failed}
+
+        def is_current() -> bool:
+            return self.client.endpoint == failed
+
         host = await async_resolve_host_ip(self.client.endpoint[0])
         service = self._service_name
         if service:
             # Only one lookup: HA has a single shared Zeroconf, so asking twice
             # just waits another three seconds for the same answer.
             endpoint = await async_resolve_endpoint(self.hass, service, host, fresh=False)
-            playback = await self._async_probe_endpoint(endpoint, "home_assistant", tried, host)
+            playback = await self._async_probe_endpoint(
+                endpoint, "home_assistant", tried, host, is_current=is_current,
+            )
             if playback is not None:
                 return playback
             # A direct SRV query also works on HAOS installations that miss
             # multicast responses after Infuse changes its ephemeral port.
             endpoint = await async_resolve_unicast(service, host)
-            playback = await self._async_probe_endpoint(endpoint, "direct_unicast", tried, host)
+            playback = await self._async_probe_endpoint(
+                endpoint, "direct_unicast", tried, host, is_current=is_current,
+            )
             if playback is not None:
                 return playback
 
@@ -265,9 +299,18 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
             if self._unloading:
                 break
             endpoint = await async_resolve_unicast(name, host)
-            playback = await self._async_probe_endpoint(endpoint, "direct_ptr_unicast", tried, host)
+            playback = await self._async_probe_endpoint(
+                endpoint, "direct_ptr_unicast", tried, host, is_current=is_current,
+            )
             if playback is not None:
                 self._service_name = name
+                return playback
+        if not is_current():
+            # Bonjour or the config entry supplied a newer endpoint meanwhile.
+            playback = await self._async_probe_endpoint(
+                self.client.endpoint, self.last_resolution, set(),
+            )
+            if playback is not None:
                 return playback
         self.last_resolution = "no_reachable_new_endpoint"
         raise UpdateFailed(

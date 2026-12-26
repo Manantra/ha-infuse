@@ -432,3 +432,98 @@ async def test_end_time_sensor_is_stable_while_playing(hass, freezer):
         api.return_value = Playback("paused", 1800, 3600, MOVIE)
         await coordinator.async_refresh()
         assert hass.states.get("sensor.tv_ends_at").state == "unknown"
+
+
+@pytest.mark.parametrize("discovered", [False, True])
+async def test_device_claimed_during_token_check_is_not_added_twice(hass, discovered):
+    """Another entry may recover onto the endpoint while TMDB is still answering."""
+    entry = add_entry(hass)
+
+    async def recover_meanwhile(*_args):
+        hass.data["infuse"][entry.entry_id].client.update_endpoint("127.0.0.1", 59950)
+        return False
+
+    with (
+        patch(API, new_callable=AsyncMock, return_value=IDLE),
+        patch(BASE + "config_flow.tmdb_refuses_token", side_effect=recover_meanwhile),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        if discovered:
+            form, data = await discover(hass, 59950), {"tmdb_token": "t"}
+        else:
+            form = await hass.config_entries.flow.async_init("infuse", context={"source": "user"})
+            data = {"host": "127.0.0.1", "port": 59950, "name": "Copy", "tmdb_token": "t"}
+        result = await hass.config_entries.flow.async_configure(form["flow_id"], data)
+        assert (result["type"], result["reason"]) == ("abort", "already_configured")
+
+
+async def test_hostname_and_address_of_one_device_are_duplicates(hass):
+    entry = add_entry(hass, host="appletv.lan")
+
+    async def resolve(host):
+        return "192.0.2.5" if host == "appletv.lan" else host
+
+    with (
+        patch(API, new_callable=AsyncMock, return_value=IDLE),
+        patch(BASE + "coordinator.async_resolve_host_ip", side_effect=resolve),
+        patch(BASE + "config_flow.async_resolve_host_ip", side_effect=resolve, create=True),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        result = await discover(hass, 59900, host="192.0.2.5")
+        assert (result["type"], result.get("reason")) == ("abort", "already_configured")
+        # Another device, or another port on this one, can still be added.
+        assert (await discover(hass, 59900, host="192.0.2.6"))["type"] == "form"
+
+
+@pytest.mark.parametrize("newer", ["entry", "recovery"])
+async def test_slow_probe_does_not_replace_newer_endpoint(hass, newer):
+    entry = add_entry(hass, discovered=True)
+    probing, release = asyncio.Event(), asyncio.Event()
+
+    async def api(client):
+        if client.endpoint[1] == 59901:
+            probing.set()
+            await release.wait()
+        return IDLE
+
+    with patch(API, api):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        coordinator = hass.data["infuse"][entry.entry_id]
+        hass.config_entries.async_update_entry(entry, data={**entry.data, "port": 59901})
+        await asyncio.wait_for(probing.wait(), 2)
+        if newer == "entry":  # Back to the port that is still in use.
+            hass.config_entries.async_update_entry(entry, data={**entry.data, "port": 59900})
+            expected = 59900
+        else:
+            coordinator._update_endpoint(("127.0.0.1", 59902))
+            expected = 59902
+        release.set()
+        await hass.async_block_till_done()
+        assert coordinator.client.endpoint == ("127.0.0.1", expected)
+
+
+async def test_recovery_uses_endpoint_found_meanwhile(hass):
+    """Recovery must neither undo a newer endpoint nor report it as offline."""
+    entry = add_entry(hass, discovered=True)
+    online = {59900}
+
+    async def api(client):
+        if client.endpoint[1] == 59901:  # A stale but answering candidate.
+            hass.data["infuse"][entry.entry_id]._update_endpoint(("127.0.0.1", 59902))
+            online.add(59902)
+            return IDLE
+        if client.endpoint[1] not in online:
+            raise aiohttp.ClientConnectionError
+        return IDLE
+
+    with (
+        patch(API, api),
+        patch(BASE + "coordinator.async_resolve_endpoint", new_callable=AsyncMock,
+              return_value=("127.0.0.1", 59901)),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        coordinator = hass.data["infuse"][entry.entry_id]
+        online.clear()
+        await coordinator.async_refresh()
+        assert coordinator.client.endpoint == ("127.0.0.1", 59902)
+        assert player(hass).state == "idle"
