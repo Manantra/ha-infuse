@@ -19,8 +19,9 @@ from .discovery import async_resolve_endpoint
 from .const import (
     CONF_CLEAR_TMDB_TOKEN, CONF_DISCOVERY_NAME, CONF_HOST, CONF_LANGUAGE,
     CONF_NAME, CONF_POLL_INTERVAL, CONF_PORT, CONF_TMDB_TOKEN,
-    DEFAULT_LANGUAGE, DEFAULT_POLL_INTERVAL, DOMAIN,
+    DEFAULT_POLL_INTERVAL, DOMAIN, LANGUAGES, default_language,
 )
+from .metadata import normalize_tmdb_token, tmdb_refuses_token
 from .model import InfuseInvalidResponse
 from .unicast_discovery import async_resolve_unicast
 
@@ -29,8 +30,16 @@ _LOGGER = logging.getLogger(__name__)
 
 def _initial_artwork_options(user_input: dict) -> dict[str, str]:
     """Keep optional credentials out of connection data and empty config entries."""
-    token = (user_input.get(CONF_TMDB_TOKEN) or "").strip()
+    token = normalize_tmdb_token(user_input.get(CONF_TMDB_TOKEN))
     return {CONF_TMDB_TOKEN: token} if token else {}
+
+
+async def _tmdb_token_errors(hass, user_input: dict) -> dict[str, str]:
+    """Report a token that TMDB refuses instead of silently showing no posters."""
+    token = normalize_tmdb_token(user_input.get(CONF_TMDB_TOKEN))
+    if token and await tmdb_refuses_token(async_get_clientsession(hass), token):
+        return {CONF_TMDB_TOKEN: "invalid_tmdb_token"}
+    return {}
 
 
 class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -74,11 +83,13 @@ class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         return self.async_abort(reason="already_configured")
                     await self.async_set_unique_id(f"manual:{host.lower()}:{port}")
                     self._abort_if_unique_id_configured()
-                    return self.async_create_entry(
-                        title=user_input[CONF_NAME].strip() or "Infuse",
-                        data={CONF_HOST: host, CONF_PORT: port},
-                        options=_initial_artwork_options(user_input),
-                    )
+                    errors = await _tmdb_token_errors(self.hass, user_input)
+                    if not errors:
+                        return self.async_create_entry(
+                            title=user_input[CONF_NAME].strip() or "Infuse",
+                            data={CONF_HOST: host, CONF_PORT: port},
+                            options=_initial_artwork_options(user_input),
+                        )
         port_key = (
             vol.Required(CONF_PORT, default=user_input[CONF_PORT])
             if user_input and CONF_PORT in user_input else vol.Required(CONF_PORT)
@@ -174,6 +185,8 @@ class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if error:
                 errors["base"] = error
             else:
+                errors = await _tmdb_token_errors(self.hass, user_input)
+            if not errors:
                 info[CONF_HOST], info[CONF_PORT] = preferred
                 return self.async_create_entry(
                     title=info[CONF_NAME],
@@ -281,7 +294,10 @@ class InfuseOptionsFlow(config_entries.OptionsFlow):
     """A blank password field leaves an existing TMDB token untouched."""
 
     async def async_step_init(self, user_input: dict | None = None) -> FlowResult:
-        if user_input is not None:
+        errors: dict[str, str] = {}
+        if user_input is not None and not user_input.get(CONF_CLEAR_TMDB_TOKEN):
+            errors = await _tmdb_token_errors(self.hass, user_input)
+        if user_input is not None and not errors:
             options = dict(self.config_entry.options)
             options[CONF_POLL_INTERVAL] = user_input[CONF_POLL_INTERVAL]
             options[CONF_LANGUAGE] = user_input[CONF_LANGUAGE]
@@ -290,16 +306,17 @@ class InfuseOptionsFlow(config_entries.OptionsFlow):
             else:
                 # Password fields are deliberately empty on reopen. A blank
                 # or whitespace-only value must never remove a saved token.
-                supplied_token = (user_input.get(CONF_TMDB_TOKEN) or "").strip()
+                supplied_token = normalize_tmdb_token(user_input.get(CONF_TMDB_TOKEN))
                 if supplied_token:
                     options[CONF_TMDB_TOKEN] = supplied_token
             return self.async_create_entry(title="", data=options)
         options = self.config_entry.options
+        shown = {**options, **(user_input or {})}
         schema = vol.Schema({
-            vol.Required(CONF_POLL_INTERVAL, default=options.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL)):
+            vol.Required(CONF_POLL_INTERVAL, default=shown.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL)):
                 vol.All(vol.Coerce(int), vol.Range(min=2, max=120)),
-            vol.Required(CONF_LANGUAGE, default=options.get(CONF_LANGUAGE, DEFAULT_LANGUAGE)):
-                vol.In(["de-DE", "en-US"]),
+            vol.Required(CONF_LANGUAGE, default=shown.get(CONF_LANGUAGE) or default_language(self.hass.config.language)):
+                vol.In(LANGUAGES),
             vol.Optional(CONF_TMDB_TOKEN): TextSelector(
                 TextSelectorConfig(type=TextSelectorType.PASSWORD)
             ),
@@ -308,6 +325,7 @@ class InfuseOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="init",
             data_schema=schema,
+            errors=errors,
             description_placeholders={
                 "tmdb_status": "✓" if bool(options.get(CONF_TMDB_TOKEN)) else "✗",
                 "tmdb_api_url": "https://www.themoviedb.org/settings/api",

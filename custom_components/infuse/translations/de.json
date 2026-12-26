@@ -33,11 +33,15 @@
       "invalid_response": "Keine gültige Infuse Now Playing API.",
       "invalid_host": "Hostname oder IP-Adresse statt URL eingeben.",
       "unknown": "Unerwarteter Fehler. Prüfe die Protokolle.",
-      "already_configured": "Dieser Endpunkt ist bereits eingerichtet."
+      "already_configured": "Dieser Endpunkt ist bereits eingerichtet.",
+      "invalid_tmdb_token": "TMDB hat diesen Token abgelehnt. Prüfe ihn oder lass das Feld leer."
     },
     "abort": {
       "already_configured": "Dieses Gerät ist bereits eingerichtet.",
-      "not_supported": "Geräteinformationen fehlen."
+      "not_supported": "Geräteinformationen fehlen.",
+      "reconfigure_successful": "Verbindung aktualisiert.",
+      "unique_id_mismatch": "Das ist ein anderes Gerät.",
+      "already_in_progress": "Dieses Gerät wird bereits eingerichtet."
     }
   },
   "options": {
@@ -52,6 +56,9 @@
           "clear_tmdb_token": "Gespeicherten TMDB-Token entfernen"
         }
       }
+    },
+    "error": {
+      "invalid_tmdb_token": "TMDB hat diesen Token abgelehnt. Prüfe ihn oder lass das Feld leer."
     }
   },
   "entity": {

@@ -33,11 +33,15 @@
       "invalid_response": "Not a valid Infuse Now Playing endpoint.",
       "invalid_host": "Enter a host or IP address, not a URL.",
       "unknown": "Unexpected error. Check logs.",
-      "already_configured": "This endpoint is already configured."
+      "already_configured": "This endpoint is already configured.",
+      "invalid_tmdb_token": "TMDB rejected this token. Check it, or leave the field empty."
     },
     "abort": {
       "already_configured": "This device is already configured.",
-      "not_supported": "Device information is missing."
+      "not_supported": "Device information is missing.",
+      "reconfigure_successful": "Connection updated.",
+      "unique_id_mismatch": "This is a different device.",
+      "already_in_progress": "Setup of this device is already in progress."
     }
   },
   "options": {
@@ -52,6 +56,9 @@
           "clear_tmdb_token": "Remove stored TMDB token"
         }
       }
+    },
+    "error": {
+      "invalid_tmdb_token": "TMDB rejected this token. Check it, or leave the field empty."
     }
   },
   "entity": {

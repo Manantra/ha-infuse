@@ -303,3 +303,69 @@ async def test_recorder_volume_during_playback(hass, freezer):
     assert hass.states.get("sensor.tv_progress").state == "50"
     assert hass.states.get("sensor.tv_time_remaining").state == "60"
     assert changes == {"sensor.tv_progress": 50, "sensor.tv_time_remaining": 60}
+
+
+def test_every_flow_result_has_a_translation():
+    """Custom integrations do not inherit Home Assistant's common strings."""
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).parents[1] / "custom_components/infuse"
+    files = [json.loads((root / name).read_text())
+             for name in ("strings.json", "translations/en.json", "translations/de.json")]
+
+    def keys(node, prefix=""):
+        if not isinstance(node, dict):
+            return {prefix}
+        return set().union(*(keys(value, f"{prefix}.{key}") for key, value in node.items()))
+
+    assert keys(files[0]) == keys(files[1]) == keys(files[2])
+    for data in files:
+        assert {"reconfigure_successful", "unique_id_mismatch", "already_in_progress"} <= set(data["config"]["abort"])
+
+
+@pytest.mark.parametrize(("status", "expected"), [(401, "form"), (200, "create_entry"), (None, "create_entry")])
+async def test_options_reject_only_a_token_tmdb_refuses(hass, aioclient_mock, status, expected):
+    """A typo is reported; an unreachable TMDB never blocks saving."""
+    url = "https://api.themoviedb.org/3/authentication"
+    aioclient_mock.get(url, **({"status": status} if status else {"exc": TimeoutError()}))
+    entry = add_entry(hass)
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], {"poll_interval": 7, "language": "en-US", "tmdb_token": "Bearer abc.def"},
+    )
+    assert result["type"] == expected
+    assert aioclient_mock.mock_calls[0][3]["Authorization"] == "Bearer abc.def"
+    if expected == "form":
+        assert result["errors"] == {"tmdb_token": "invalid_tmdb_token"}
+        assert result["data_schema"]({"language": "en-US"})["poll_interval"] == 7
+    else:
+        assert entry.options["tmdb_token"] == "abc.def"
+
+
+async def test_setup_reports_refused_token(hass, aioclient_mock):
+    aioclient_mock.get("https://api.themoviedb.org/3/authentication", status=401)
+    with patch(API, new_callable=AsyncMock, return_value=IDLE):
+        form = await hass.config_entries.flow.async_init("infuse", context={"source": "user"})
+        result = await hass.config_entries.flow.async_configure(
+            form["flow_id"], {"host": "127.0.0.1", "port": 5, "name": "TV", "tmdb_token": "bad"},
+        )
+        assert result["errors"] == {"tmdb_token": "invalid_tmdb_token"}
+        form = await discover(hass, 59900)
+        result = await hass.config_entries.flow.async_configure(form["flow_id"], {"tmdb_token": "bad"})
+        assert result["errors"] == {"tmdb_token": "invalid_tmdb_token"}
+
+
+@pytest.mark.parametrize(("configured", "expected"), [
+    ("de", "de-DE"), ("en", "en-US"), ("en-GB", "en-US"), ("fr", "fr-FR"), ("xx", "en-US"),
+])
+async def test_poster_language_defaults_to_home_assistant(hass, configured, expected):
+    hass.config.language = configured
+    entry = add_entry(hass, options={"tmdb_token": "t"})
+    with (
+        patch(API, new_callable=AsyncMock, return_value=Playback("playing", 1, 10, MOVIE)),
+        patch(BASE + "coordinator.fetch_tmdb_artwork", new_callable=AsyncMock, return_value=None) as tmdb,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert tmdb.await_args.args[3] == expected

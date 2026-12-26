@@ -11,7 +11,19 @@ CONF_CLEAR_TMDB_TOKEN = "clear_tmdb_token"
 CONF_LANGUAGE = "language"
 
 DEFAULT_POLL_INTERVAL = 5
-DEFAULT_LANGUAGE = "de-DE"
+DEFAULT_LANGUAGE = "en-US"
+LANGUAGES = (
+    "da-DK", "de-DE", "en-US", "es-ES", "fi-FI", "fr-FR", "it-IT",
+    "nb-NO", "nl-NL", "pl-PL", "pt-BR", "pt-PT", "sv-SE",
+)
+
+
+def default_language(configured: str) -> str:
+    """Return the poster language matching Home Assistant's own language."""
+    if configured in LANGUAGES:
+        return configured
+    prefix = configured.split("-")[0] + "-"
+    return next((tag for tag in LANGUAGES if tag.startswith(prefix)), DEFAULT_LANGUAGE)
 
 EVENT_STATE_CHANGED = "infuse_state_changed"
 EVENT_MEDIA_CHANGED = "infuse_media_changed"

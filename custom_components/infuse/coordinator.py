@@ -23,7 +23,7 @@ from .discovery import SERVICE_TYPE, async_resolve_endpoint, async_resolve_host_
 from .unicast_discovery import async_discover_unicast_services, async_resolve_unicast
 from .const import (
     CONF_DISCOVERY_NAME, CONF_HOST, CONF_LANGUAGE, CONF_PORT, CONF_TMDB_TOKEN,
-    DEFAULT_LANGUAGE, DOMAIN,
+    DOMAIN, default_language,
     EVENT_MEDIA_CHANGED, EVENT_PLAYBACK_IDLE, EVENT_PLAYBACK_PAUSED,
     EVENT_PLAYBACK_RESUMED, EVENT_PLAYBACK_STARTED, EVENT_STATE_CHANGED,
 )
@@ -309,8 +309,10 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
         # Cached covers are applied synchronously; misses run in background.
         item = current.item
         token: str = self.entry.options.get(CONF_TMDB_TOKEN, "")
-        language: str = self.entry.options.get(CONF_LANGUAGE, DEFAULT_LANGUAGE)
         if item and token and item.tmdb_id:
+            language: str = (
+                self.entry.options.get(CONF_LANGUAGE) or default_language(self.hass.config.language)
+            )
             cache_key = (item.kind, item.tmdb_id, language)
             cached = self._artwork_cache.get(cache_key)
             if cached is not None and cached[0] > monotonic():
