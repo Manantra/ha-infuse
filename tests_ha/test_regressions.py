@@ -79,3 +79,27 @@ async def test_refused_connection_is_not_retried(hass):
         await hass.data["infuse"][entry.entry_id].async_refresh()
         assert api.await_count == 1
         assert player(hass).state == "unavailable"
+
+
+async def test_late_artwork_does_not_move_playback_position(hass, freezer):
+    """A poster arriving seconds later must not rewind the progress bar."""
+    release = asyncio.Event()
+
+    async def slow_artwork(*_args):
+        await release.wait()
+        return "https://image.tmdb.org/t/p/w500/x.jpg"
+
+    entry = add_entry(hass, options={"tmdb_token": "t"})
+    with (
+        patch(API, new_callable=AsyncMock, return_value=Playback("playing", 100, 1000, MOVIE)),
+        patch(BASE + "coordinator.fetch_tmdb_artwork", side_effect=slow_artwork),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        measured = player(hass).attributes["media_position_updated_at"]
+        freezer.tick(4)
+        release.set()
+        await hass.async_block_till_done()
+        attributes = player(hass).attributes
+        assert attributes["entity_picture"].endswith("/x.jpg")
+        assert attributes["media_position"] == 100
+        assert attributes["media_position_updated_at"] == measured

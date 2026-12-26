@@ -68,6 +68,9 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
         self.recovery_attempts = 0
         self.last_connection_error: str | None = None
         self.last_successful_contact: str | None = None
+        # When the current position was read. Artwork may refresh the snapshot
+        # later without a newer position.
+        self.position_measured_at: datetime | None = None
 
     def _update_endpoint(self, endpoint: tuple[str, int]) -> bool:
         """Use the new Bonjour endpoint without resetting the HA device."""
@@ -245,7 +248,8 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
             if self.last_connection_error is not None:
                 self.last_resolution = "original_port_recovered"
         self.last_connection_error = None
-        self.last_successful_contact = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        self.position_measured_at = datetime.now(timezone.utc)
+        self.last_successful_contact = self.position_measured_at.isoformat(timespec="seconds")
 
         # Playback and automation events must not wait for optional TMDB HTTP.
         # Cached covers are applied synchronously; misses run in background.

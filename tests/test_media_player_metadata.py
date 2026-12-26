@@ -75,7 +75,7 @@ def test_episode_metadata_is_displayed_as_tvshow(monkeypatch):
         episode = model.InfuseItem(kind="episode", title="Zurückgelassen", series_title="Reign", season=1, episode=7)
         snapshot = model.Playback(state="playing", position=110, duration=2400, item=episode,
                                   artwork_url="https://image.tmdb.org/t/p/w500/sample.jpg")
-        coordinator = SimpleNamespace(data=snapshot)
+        coordinator = SimpleNamespace(data=snapshot, position_measured_at=None)
         player = mod.InfuseMediaPlayer(coordinator, entry)
         assert player.media_content_type == MediaType.TVSHOW
         assert player.media_content_type.value == "tvshow"
