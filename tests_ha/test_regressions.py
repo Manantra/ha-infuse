@@ -103,3 +103,25 @@ async def test_late_artwork_does_not_move_playback_position(hass, freezer):
         assert attributes["entity_picture"].endswith("/x.jpg")
         assert attributes["media_position"] == 100
         assert attributes["media_position_updated_at"] == measured
+
+
+async def test_reload_activates_cards_after_legacy_resource_was_removed(hass):
+    """docs/migration.md promises that reloading the integration is enough."""
+    from homeassistant.setup import async_setup_component
+
+    assert await async_setup_component(hass, "lovelace", {})
+    resources = hass.data["lovelace"].resources
+    await resources.async_get_info()
+    legacy = await resources.async_create_item(
+        {"url": "/local/infuse-dashboard-cards.js", "res_type": "module"},
+    )
+    entry = add_entry(hass)
+    with patch(API, new_callable=AsyncMock, return_value=IDLE):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        assert [item["id"] for item in resources.async_items()] == [legacy["id"]]
+        await resources.async_delete_item(legacy["id"])
+        for _ in range(2):  # A second reload must not add a duplicate.
+            assert await hass.config_entries.async_reload(entry.entry_id)
+        urls = [item["url"] for item in resources.async_items()]
+        assert len(urls) == 1
+        assert urls[0].startswith("/api/infuse/cards/infuse-dashboard-cards.js?v=")

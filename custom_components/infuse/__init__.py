@@ -109,6 +109,9 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Connect and expose one Infuse device."""
+    from .frontend import async_retry_dashboard_cards
+
+    await async_retry_dashboard_cards(hass)
     session = async_get_clientsession(hass)
     client = InfuseClient(session, entry.data[CONF_HOST], entry.data[CONF_PORT])
     coordinator = InfuseCoordinator(
