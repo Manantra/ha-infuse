@@ -71,6 +71,9 @@
       },
       "latency": {
         "name": "API-Antwortzeit"
+      },
+      "ends_at": {
+        "name": "Endet um"
       }
     },
     "binary_sensor": {

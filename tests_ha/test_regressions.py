@@ -396,3 +396,32 @@ async def test_finished_event(hass, freezer, position, following, gap, expected)
     if idle:
         assert idle[0].data["title"] is None
         assert idle[0].data["previous_title"] == "Demo"
+
+
+async def test_end_time_sensor_is_stable_while_playing(hass, freezer):
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    entry = add_entry(hass)
+    seen = set()
+    start = dt_util.utcnow()
+    with patch(API, new_callable=AsyncMock, return_value=Playback("playing", 0, 3600, MOVIE)) as api:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        coordinator = hass.data["infuse"][entry.entry_id]
+        for poll in range(60):  # Infuse reports whole seconds, polls jitter.
+            freezer.tick(5)
+            api.return_value = Playback("playing", poll * 5 + 5 + poll % 3, 3600, MOVIE)
+            await coordinator.async_refresh()
+            seen.add(hass.states.get("sensor.tv_ends_at").state)
+        assert len(seen) == 1
+        end = dt_util.parse_datetime(seen.pop())
+        assert abs(end - start - timedelta(hours=1)) < timedelta(seconds=5)
+        api.return_value = Playback("playing", 1800, 3600, MOVIE)  # Seek.
+        await coordinator.async_refresh()
+        moved = dt_util.parse_datetime(hass.states.get("sensor.tv_ends_at").state)
+        assert end - moved > timedelta(minutes=20)
+        api.return_value = Playback("paused", 1800, 3600, MOVIE)
+        await coordinator.async_refresh()
+        assert hass.states.get("sensor.tv_ends_at").state == "unknown"

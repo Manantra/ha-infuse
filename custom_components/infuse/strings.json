@@ -71,6 +71,9 @@
       },
       "latency": {
         "name": "API latency"
+      },
+      "ends_at": {
+        "name": "Ends at"
       }
     },
     "binary_sensor": {
