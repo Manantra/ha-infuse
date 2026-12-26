@@ -81,5 +81,75 @@
         "name": "Videowiedergabe aktiv"
       }
     }
+  },
+  "services": {
+    "create_library_link": {
+      "name": "Mediathek-Link erstellen",
+      "description": "Erstellt einen Link zu einem TMDB-Titel in der Infuse-Mediathek. Der Link muss auf dem Infuse-Gerät geöffnet werden und steuert die Wiedergabe nicht fern.",
+      "fields": {
+        "media_type": {
+          "name": "Medientyp",
+          "description": "Was der Link öffnet."
+        },
+        "tmdb_id": {
+          "name": "TMDB-ID",
+          "description": "ID des Films oder, bei Staffeln und Folgen, der Serie."
+        },
+        "season": {
+          "name": "Staffel",
+          "description": "Erforderlich für Staffeln und Folgen."
+        },
+        "episode": {
+          "name": "Folge",
+          "description": "Erforderlich für Folgen."
+        },
+        "autoplay": {
+          "name": "Wiedergabe starten",
+          "description": "Startet die Wiedergabe beim Öffnen des Links."
+        }
+      }
+    },
+    "create_stream_link": {
+      "name": "Stream-Link erstellen",
+      "description": "Erstellt einen Link, der eine Video-URL abspielt oder sichert. Der Link muss auf dem Infuse-Gerät geöffnet werden und steuert die Wiedergabe nicht fern.",
+      "fields": {
+        "action": {
+          "name": "Aktion",
+          "description": "Video abspielen oder in der Mediathek sichern."
+        },
+        "url": {
+          "name": "Video-URL",
+          "description": "Adresse eines einzelnen Videos. Entweder dieses Feld oder die Stream-Liste verwenden."
+        },
+        "filename": {
+          "name": "Dateiname",
+          "description": "Name für die Suche nach Metadaten."
+        },
+        "subtitle": {
+          "name": "Untertitel-URL",
+          "description": "Adresse einer Untertiteldatei."
+        },
+        "position": {
+          "name": "Startposition",
+          "description": "Sekunden ab Beginn. Nur beim Abspielen."
+        },
+        "streams": {
+          "name": "Stream-Liste",
+          "description": "Mehrere Videos, jeweils mit url und optional filename, subtitle und position."
+        },
+        "download": {
+          "name": "Herunterladen",
+          "description": "Lädt die Datei herunter. Nur beim Sichern."
+        },
+        "x_success": {
+          "name": "Erfolgs-URL",
+          "description": "Wird nach Erfolg geöffnet."
+        },
+        "x_error": {
+          "name": "Fehler-URL",
+          "description": "Wird nach einem Fehler geöffnet."
+        }
+      }
+    }
   }
 }

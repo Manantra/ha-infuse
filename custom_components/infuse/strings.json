@@ -81,5 +81,75 @@
         "name": "Video playing"
       }
     }
+  },
+  "services": {
+    "create_library_link": {
+      "name": "Create library link",
+      "description": "Creates a link to a TMDB title in the Infuse library. Open the link on the Infuse device; this does not control playback remotely.",
+      "fields": {
+        "media_type": {
+          "name": "Media type",
+          "description": "What the link opens."
+        },
+        "tmdb_id": {
+          "name": "TMDB ID",
+          "description": "ID of the movie or, for seasons and episodes, of the series."
+        },
+        "season": {
+          "name": "Season",
+          "description": "Required for seasons and episodes."
+        },
+        "episode": {
+          "name": "Episode",
+          "description": "Required for episodes."
+        },
+        "autoplay": {
+          "name": "Start playback",
+          "description": "Starts playing as soon as the link is opened."
+        }
+      }
+    },
+    "create_stream_link": {
+      "name": "Create stream link",
+      "description": "Creates a link that plays or saves a video URL. Open the link on the Infuse device; this does not control playback remotely.",
+      "fields": {
+        "action": {
+          "name": "Action",
+          "description": "Play the video or save it to the library."
+        },
+        "url": {
+          "name": "Video URL",
+          "description": "Address of a single video. Use either this or the stream list."
+        },
+        "filename": {
+          "name": "File name",
+          "description": "Name used to look up metadata."
+        },
+        "subtitle": {
+          "name": "Subtitle URL",
+          "description": "Address of a subtitle file."
+        },
+        "position": {
+          "name": "Start position",
+          "description": "Seconds from the beginning. Only for playing."
+        },
+        "streams": {
+          "name": "Stream list",
+          "description": "Several videos, each with url and optionally filename, subtitle and position."
+        },
+        "download": {
+          "name": "Download",
+          "description": "Downloads the file. Only for saving."
+        },
+        "x_success": {
+          "name": "Success URL",
+          "description": "Opened after success."
+        },
+        "x_error": {
+          "name": "Error URL",
+          "description": "Opened after an error."
+        }
+      }
+    }
   }
 }
