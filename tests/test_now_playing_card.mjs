@@ -81,7 +81,8 @@ test('existing cards render all three tiles by default', () => {
   assert.match(element.shadowRoot.innerHTML, /class="stat"><small>Status/);
   assert.match(element.shadowRoot.innerHTML, /class="stat"><small>Fortschritt/);
   assert.match(element.shadowRoot.innerHTML, /class="stat"><small>Restzeit/);
-  assert.equal(element.getGridOptions().rows, 5);
+  // A fixed row count is shorter than the content and overlaps other cards.
+  assert.equal(element.getGridOptions().rows, undefined);
 });
 
 test('all eight combinations of three independently toggleable tiles', () => {
@@ -92,8 +93,8 @@ test('all eight combinations of three independently toggleable tiles', () => {
     const count = keys.filter(key => config[key]).length;
     assert.equal(countTiles(element), count, JSON.stringify(config));
     assert.equal(element.shadowRoot.innerHTML.includes('<div class="stats">'), count !== 0);
-    assert.equal(element.getCardSize(), count ? 5 : 4);
-    assert.equal(element.getGridOptions().rows, count ? 5 : 4);
+    assert.equal(element.getCardSize(), count ? 10 : 9);
+    assert.equal(element.getGridOptions().min_rows, count ? 7 : 5);
     assert.equal(element.shadowRoot.innerHTML.includes('class="stat"><small>Status'), config.show_status);
     assert.equal(element.shadowRoot.innerHTML.includes('class="stat"><small>Fortschritt'), config.show_progress);
     assert.equal(element.shadowRoot.innerHTML.includes('class="stat"><small>Restzeit'), config.show_remaining);
@@ -214,4 +215,32 @@ test('new card defaults to a media player entity, preferring Infuse', () => {
     config: {type: 'custom:infuse-now-playing-card', entity: ENTITY},
   });
   assert.equal(picker.getEntitySuggestion({}, 'light.living_room'), null);
+});
+
+test('running time does not rebuild the DOM, but new media does', () => {
+  const element = card({}, 'playing');
+  let rebuilds = 0;
+  const shadow = element.shadowRoot;
+  const proto = Object.getOwnPropertyDescriptor(FakeShadow.prototype, 'innerHTML');
+  Object.defineProperty(shadow, 'innerHTML', {
+    get() {return proto.get.call(this);}, set(value) {rebuilds++; proto.set.call(this, value);},
+  });
+  const state = structuredClone(element._hass.states[ENTITY]);
+  state.attributes.media_position = 1300;
+  element.hass = {language: 'de', states: {[ENTITY]: state}};
+  element.render();
+  assert.equal(rebuilds, 0);
+  const next = structuredClone(state);
+  next.attributes.media_title = 'Neue Folge';
+  element.hass = {language: 'de', states: {[ENTITY]: next}};
+  assert.equal(rebuilds, 1);
+  assert.match(shadow.innerHTML, /Neue Folge/);
+});
+
+test('single card shows season and episode next to the series', () => {
+  const element = card();
+  const state = structuredClone(element._hass.states[ENTITY]);
+  Object.assign(state.attributes, {media_season: '2', media_episode: '5'});
+  element.hass = {language: 'de', states: {[ENTITY]: state}};
+  assert.match(element.shadowRoot.innerHTML, /Reign · S2 E5/);
 });
