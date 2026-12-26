@@ -1,0 +1,81 @@
+"""Regressions reproduced against real Home Assistant Core with a mocked Infuse API."""
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import aiohttp
+import pytest
+from homeassistant.const import EVENT_STATE_CHANGED
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.infuse.model import InfuseItem, Playback
+
+BASE = "custom_components.infuse."
+API = BASE + "api.InfuseClient.get_now_playing"
+SERVICE = "Living Room._infuse-np._tcp.local."
+MOVIE = InfuseItem(kind="movie", tmdb_id="1", title="Demo")
+IDLE = Playback("idle", None, None, None)
+
+
+@pytest.fixture(autouse=True)
+def no_network():
+    """Keep every Bonjour and DNS-SD lookup off the real network."""
+    with (
+        patch(BASE + "coordinator.InfuseCoordinator.async_start_bonjour_updates", new_callable=AsyncMock),
+        patch(BASE + "coordinator.async_resolve_endpoint", new_callable=AsyncMock, return_value=None),
+        patch(BASE + "coordinator.async_resolve_unicast", new_callable=AsyncMock, return_value=None),
+        patch(BASE + "coordinator.async_discover_unicast_services", new_callable=AsyncMock, return_value=()),
+        patch(BASE + "config_flow.async_resolve_unicast", new_callable=AsyncMock, return_value=None),
+        patch(BASE + "config_flow.async_resolve_endpoint", new_callable=AsyncMock, return_value=None),
+    ):
+        yield
+
+
+def add_entry(hass, *, discovered=False, host="127.0.0.1", port=59900, options=None):
+    data = {"host": host, "port": port}
+    unique_id = f"manual:{host}:{port}"
+    if discovered:
+        data["discovery_name"] = SERVICE
+        unique_id = f"service:{SERVICE.lower()}"
+    entry = MockConfigEntry(
+        domain="infuse", title="TV", unique_id=unique_id, data=data, options=options or {},
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+def player(hass):
+    return hass.states.async_all("media_player")[0]
+
+
+async def discover(hass, port, host="127.0.0.1"):
+    result = await hass.config_entries.flow.async_init(
+        "infuse", context={"source": "zeroconf"},
+        data=SimpleNamespace(host=host, port=port, name=SERVICE),
+    )
+    await hass.async_block_till_done()
+    return result
+
+
+async def test_single_dropped_request_does_not_flap_player(hass):
+    """One lost response must not re-trigger "to: playing" automations."""
+    entry = add_entry(hass)
+    playing = Playback("playing", 15, 100, MOVIE)
+    with patch(API, new_callable=AsyncMock, return_value=playing) as api:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        api.side_effect = [aiohttp.ServerDisconnectedError(), playing]
+        await hass.data["infuse"][entry.entry_id].async_refresh()
+        assert player(hass).state == "playing"
+
+
+async def test_refused_connection_is_not_retried(hass):
+    """A closed port goes straight to Bonjour recovery."""
+    entry = add_entry(hass)
+    with patch(API, new_callable=AsyncMock, return_value=IDLE) as api:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        api.reset_mock()
+        api.side_effect = aiohttp.ClientConnectorError(SimpleNamespace(ssl=None, host="h", port=1), OSError(111, "refused"))
+        await hass.data["infuse"][entry.entry_id].async_refresh()
+        assert api.await_count == 1
+        assert player(hass).state == "unavailable"

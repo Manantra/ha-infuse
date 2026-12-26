@@ -216,10 +216,26 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
             f"Unable to contact Infuse Now Playing API: {type(original_error).__name__}"
         ) from original_error
 
+    async def _async_poll(self) -> Playback:
+        """Poll once, repeating a single dropped request on a working device.
+
+        One lost response would otherwise mark every entity unavailable until
+        the next poll and re-trigger "to: playing" automations. A refused
+        connection means the listener is gone, so go straight to recovery.
+        """
+        try:
+            return await self.client.get_now_playing()
+        except aiohttp.ClientConnectorError:
+            raise
+        except (aiohttp.ClientError, TimeoutError, OSError):
+            if self.data is None or not self.last_update_success:
+                raise
+        return await self.client.get_now_playing()
+
     async def _async_update_data(self) -> Playback:
         previous = self.data
         try:
-            current = await self.client.get_now_playing()
+            current = await self._async_poll()
         except (aiohttp.ClientError, TimeoutError, OSError, ValueError, InfuseInvalidResponse) as exc:
             self.last_connection_error = type(exc).__name__
             current = await self._async_recover(exc)
