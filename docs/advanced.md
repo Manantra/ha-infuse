@@ -55,6 +55,25 @@ With TMDB enabled, the media ID is sent to TMDB for artwork. Poster fetching hap
 
 For episodes, the media-player's main title is the **episode title**; the **series name + season/episode** appears underneath. Attributes include `media_title`, `media_series_title`, `media_season`, and `media_episode`.
 
+A classic 32-digit **API Key** from the same TMDB page works too. Home Assistant checks a newly entered token and reports one that TMDB refuses. Posters use Home Assistant's language unless you choose another one under **Configure**.
+
+## Automation events
+
+| Event | Fired when |
+|---|---|
+| `infuse_playback_started` / `_paused` / `_resumed` / `_idle` | Playback changes to that state |
+| `infuse_state_changed` | Any state change; includes `previous_state` |
+| `infuse_media_changed` | Another title starts, or playback stops |
+| `infuse_playback_finished` | A title ended after at least 90 % progress; includes `kind`, `season`, `episode` and `progress` |
+
+All events contain `device_name`, `title`, `series_title` and `tmdb_id`. All except `infuse_playback_finished` also contain `previous_title`, `previous_series_title` and `previous_tmdb_id`, because the title is empty once playback has stopped. Playback that ends while Infuse is suspended for more than five minutes does not count as finished.
+
+The **Ends at** sensor shows the clock time at which the current title ends while it is playing.
+
+## Lighting blueprint
+
+[Import the cinema lighting blueprint](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FManantra%2Fha-infuse%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Finfuse%2Fcinema_lighting.yaml) to run your own actions when playback starts, pauses or stops. HACS/Marketplace does not install blueprints automatically.
+
 ## Manual installation
 
 Copy `custom_components/infuse` from this repository to `<config>/custom_components/infuse` in your Home Assistant configuration, restart Home Assistant, then add **Infuse Now Playing** under **Settings → Devices & services**. The bundled cards live in `custom_components/infuse/www/`; do not copy them separately into `/config/www/`.

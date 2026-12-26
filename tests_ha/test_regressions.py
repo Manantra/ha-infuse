@@ -230,11 +230,18 @@ async def test_offline_device_does_not_delay_startup_with_recovery(hass):
 
 async def test_unloading_during_background_recovery_is_clean(hass):
     entry = add_entry(hass, discovered=True)
+    waiting = asyncio.Event()
+
+    async def hang(*_args, **_kwargs):
+        waiting.set()
+        await asyncio.Event().wait()
+
     with (
         patch(API, new_callable=AsyncMock, side_effect=aiohttp.ClientConnectionError),
-        patch(BASE + "coordinator.async_resolve_endpoint", side_effect=lambda *a, **k: asyncio.Event().wait()),
+        patch(BASE + "coordinator.async_resolve_endpoint", side_effect=hang),
     ):
         assert await asyncio.wait_for(hass.config_entries.async_setup(entry.entry_id), 2)
+        await asyncio.wait_for(waiting.wait(), 2)
         assert await hass.config_entries.async_unload(entry.entry_id)
         assert entry.entry_id not in hass.data["infuse"]
 
