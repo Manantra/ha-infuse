@@ -200,3 +200,40 @@ async def test_option_and_title_changes_still_reload(hass):
         hass.config_entries.async_update_entry(entry, title="Renamed")
         await hass.async_block_till_done()
         assert hass.data["infuse"][entry.entry_id] is not second
+
+
+async def test_offline_device_does_not_delay_startup_with_recovery(hass):
+    """Recovery can take ~15 s per sleeping device; run it after setup."""
+    entry = add_entry(hass, discovered=True)
+    release = asyncio.Event()
+
+    async def slow_lookup(*_args, **_kwargs):
+        await release.wait()
+        return ("127.0.0.1", 59901)
+
+    async def only_new_port(client):
+        if client.endpoint[1] != 59901:
+            raise aiohttp.ClientConnectionError
+        return IDLE
+
+    with (
+        patch(API, only_new_port),
+        patch(BASE + "coordinator.async_resolve_endpoint", side_effect=slow_lookup) as lookup,
+    ):
+        assert await asyncio.wait_for(hass.config_entries.async_setup(entry.entry_id), 2)
+        assert player(hass).state == "unavailable"
+        release.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert player(hass).state == "idle"
+        assert lookup.await_count == 1
+
+
+async def test_unloading_during_background_recovery_is_clean(hass):
+    entry = add_entry(hass, discovered=True)
+    with (
+        patch(API, new_callable=AsyncMock, side_effect=aiohttp.ClientConnectionError),
+        patch(BASE + "coordinator.async_resolve_endpoint", side_effect=lambda *a, **k: asyncio.Event().wait()),
+    ):
+        assert await asyncio.wait_for(hass.config_entries.async_setup(entry.entry_id), 2)
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        assert entry.entry_id not in hass.data["infuse"]

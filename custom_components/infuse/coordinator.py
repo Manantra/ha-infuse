@@ -65,6 +65,8 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
         self._service_name: str | None = entry.data.get(CONF_DISCOVERY_NAME)
         self._loaded_settings = self._entry_settings()
         self._unloading = False
+        # Cleared by async_first_refresh while Home Assistant is setting up.
+        self._recovery_enabled = True
         self.endpoint_changes = 0
         self.last_resolution = "not_attempted"
         self.recovery_attempts = 0
@@ -199,14 +201,30 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
         self.last_resolution = resolution
         return playback
 
+    async def async_first_refresh(self) -> None:
+        """Poll once during setup, leaving slow recovery to the background.
+
+        Searching for a sleeping device takes up to ~15 seconds and would
+        otherwise delay Home Assistant's startup for every offline device.
+        """
+        self._recovery_enabled = False
+        try:
+            await self.async_refresh()
+        finally:
+            self._recovery_enabled = True
+        if not self.last_update_success:
+            self.entry.async_create_background_task(
+                self.hass, self.async_refresh(), f"{self.name}_initial_recovery",
+            )
+
     async def _async_recover(self, original_error: Exception) -> Playback:
         """Follow fresh Infuse registrations after background/foreground cycles.
 
-        Start with HA cached/fresh Bonjour, then the paired host's unicast SRV.
+        Start with HA's shared Bonjour, then the paired host's unicast SRV.
         Finally ask that same host for PTR records in case the DNS-SD instance
         was renamed or this entry was originally configured by hand.
         """
-        if monotonic() - self._last_rediscovery < 15:
+        if not self._recovery_enabled or monotonic() - self._last_rediscovery < 15:
             raise UpdateFailed(
                 f"Unable to contact Infuse Now Playing API: {type(original_error).__name__}"
             ) from original_error
@@ -216,13 +234,12 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
         host = self.client.endpoint[0]
         service = self._service_name
         if service:
-            for fresh in (False, True):
-                endpoint = await async_resolve_endpoint(self.hass, service, host, fresh=fresh)
-                playback = await self._async_probe_endpoint(
-                    endpoint, "fresh" if fresh else "home_assistant", tried,
-                )
-                if playback is not None:
-                    return playback
+            # Only one lookup: HA has a single shared Zeroconf, so asking twice
+            # just waits another three seconds for the same answer.
+            endpoint = await async_resolve_endpoint(self.hass, service, host, fresh=False)
+            playback = await self._async_probe_endpoint(endpoint, "home_assistant", tried)
+            if playback is not None:
+                return playback
             # A direct SRV query also works on HAOS installations that miss
             # multicast responses after Infuse changes its ephemeral port.
             endpoint = await async_resolve_unicast(service, host)
