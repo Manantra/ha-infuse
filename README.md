@@ -15,8 +15,8 @@
 ## Features
 
 - **Automatic device discovery** via Bonjour / mDNS, with manual host and port setup if needed.
-- **Media player and sensors** for playback state, title, progress, remaining time and more.
-- **Playback automation events** for changes in playback or media.
+- **Media player and sensors** for playback state, title, progress, remaining time, end time and more.
+- **Playback automation events** for changes in playback or media, plus a [lighting blueprint](docs/advanced.md#lighting-blueprint).
 - **Multiple Infuse devices** tracked independently, even when they share an account.
 - **Optional movie and TV artwork** from TMDB.
 - **Two built-in dashboard cards** for one player or the whole household—no separate cards installation.

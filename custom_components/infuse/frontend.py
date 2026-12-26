@@ -23,6 +23,8 @@ CARD_DIRECTORY = Path(__file__).parent / "www"
 CARD_FILENAME = "infuse-dashboard-cards.js"
 CARD_BASE_URL = f"/api/{DOMAIN}/cards"
 CARD_PATH = f"{CARD_BASE_URL}/{CARD_FILENAME}"
+# hass.data flag: a legacy resource kept the bundled cards from registering.
+DATA_LEGACY_PENDING = f"{DOMAIN}_legacy_cards_pending"
 
 # These URLs have historically been installed by HACS/Marketplace or by hand.
 # Never overwrite/delete an entry maintained by another integration or HACS.
@@ -44,7 +46,19 @@ def _is_legacy_card_resource(url: str) -> bool:
     return path in LEGACY_RESOURCE_PATHS or path.startswith(LEGACY_RESOURCE_PREFIXES)
 
 
-async def async_register_dashboard_cards(hass: HomeAssistant) -> None:
+async def async_retry_dashboard_cards(hass: HomeAssistant) -> None:
+    """Register the cards on an entry reload once legacy resources are gone.
+
+    async_setup runs only once per Home Assistant start. Popping the flag
+    before awaiting lets only one of several loading entries register.
+    """
+    if hass.data.pop(DATA_LEGACY_PENDING, False):
+        await async_register_dashboard_cards(hass, warn_legacy=False)
+
+
+async def async_register_dashboard_cards(
+    hass: HomeAssistant, *, warn_legacy: bool = True,
+) -> None:
     """Expose local assets, then register/update the resource in storage mode.
 
     Lovelace's resource storage may be lazy-loaded. Calling async_get_info()
@@ -82,7 +96,8 @@ async def async_register_dashboard_cards(hass: HomeAssistant) -> None:
         legacy = [r for r in registered if _is_legacy_card_resource(r.get("url", ""))]
 
         if legacy:
-            _LOGGER.warning(
+            _LOGGER.log(
+                logging.WARNING if warn_legacy else logging.DEBUG,
                 "Legacy Infuse dashboard card resource(s) detected; uninstall the separate "
                 "cards plugin or remove old /local/ card resource entries, then reload "
                 "the Infuse integration to activate the bundled card. Existing dashboards "
@@ -91,6 +106,7 @@ async def async_register_dashboard_cards(hass: HomeAssistant) -> None:
             # Never install a duplicate module on a frontend still loading an
             # older copy. Migration is controlled by the user/HACS.
             if not bundle:
+                hass.data[DATA_LEGACY_PENDING] = True
                 return
 
         integration = await async_get_integration(hass, DOMAIN)

@@ -1,3 +1,30 @@
+/**
+ * Replace a card's DOM only when something besides the running time changed.
+ * Rebuilding it every second swallowed clicks (the pressed button was gone
+ * before the mouse was released), dropped keyboard focus and reloaded covers.
+ * build(live) returns the HTML; live values sit in elements with data-live.
+ * Returns true when the DOM was rebuilt and handlers must be attached again.
+ */
+function infuseUpdateCard(card, build, live) {
+  const blank = Object.fromEntries(Object.keys(live).map(key => [key, ""]));
+  const structure = build(blank);
+  if (card._structure !== structure) {
+    card._structure = structure;
+    card.shadowRoot.innerHTML = build(live);
+    return true;
+  }
+  for (const node of card.shadowRoot.querySelectorAll("[data-live]")) {
+    const value = String(live[node.dataset.live]);
+    if (node.classList.contains("fill")) node.style.width = value + "%";
+    else if (node.textContent !== value) node.textContent = value;
+  }
+  return false;
+}
+/** "S2 E5" for an episode, otherwise an empty string. */
+function infuseEpisodeLabel(attributes) {
+  const {media_season: season, media_episode: episode} = attributes;
+  return [season != null ? "S" + season : "", episode != null ? "E" + episode : ""].filter(Boolean).join(" ");
+}
 class InfuseNowPlayingCard extends HTMLElement {
   constructor() { super(); this.attachShadow({mode:"open"}); }
   setConfig(config) {
@@ -15,8 +42,10 @@ class InfuseNowPlayingCard extends HTMLElement {
     const available = [...entities, ...entitiesFallback].filter(id => id.startsWith("media_player."));
     return {entity: available.find(id => id.includes("infuse")) || available[0] || "media_player.select_entity"};
   }
-  getCardSize() { return this._hasStats() ? 5 : 4; }
-  getGridOptions() { return {columns:12, rows:this._hasStats()?5:4, min_columns:6}; }
+  getCardSize() { return this._hasStats() ? 10 : 9; }
+  // No fixed "rows": the content is taller than 5 rows and would cover the
+  // cards below. Without it, Home Assistant sizes the row to the card.
+  getGridOptions() { return {columns:12, min_columns:6, min_rows:this._hasStats()?7:5}; }
   _hasStats() {
     return !this.config || ["show_status", "show_progress", "show_remaining"].some(key => this.config[key] !== false);
   }
@@ -44,25 +73,35 @@ class InfuseNowPlayingCard extends HTMLElement {
     if(duration) position=Math.min(position,duration);
     const percent=active&&duration?Math.min(100,Math.round(position/duration*100)):0;
     const title=active?(a.media_title||"Infuse"):(de?"Keine Wiedergabe":"Nothing playing");
-    const subtitle=active?(a.media_series_title|| (de?"Film":"Movie")):(online?(de?"Bereit":"Ready"):(de?"Nicht erreichbar":"Unavailable"));
+    const subtitle=active?([a.media_series_title,infuseEpisodeLabel(a)].filter(Boolean).join(" · ")||(de?"Film":"Movie")):(online?(de?"Bereit":"Ready"):(de?"Nicht erreichbar":"Unavailable"));
     const label=playing?(de?"Läuft":"Playing"):state==="paused"?(de?"Pausiert":"Paused"):(online?(de?"Bereit":"Idle"):"Offline");
     const picture=active&&a.entity_picture?String(a.entity_picture):"";
     const image=picture?'<img class="art" src="'+InfuseNowPlayingCard.escape(picture)+'" alt="Cover">':"";
     const safe=InfuseNowPlayingCard.escape;
     // The three bottom tiles can be disabled independently. The status badge,
     // progress bar and time indicators above them remain visible.
+    const live = {
+      percent,
+      progress: active&&duration?percent+" %":"–",
+      remaining: active&&duration?Math.ceil((duration-position)/60)+" min":"–",
+      position: InfuseNowPlayingCard.clock(active?position:NaN),
+      left: InfuseNowPlayingCard.clock(active&&duration?duration-position:NaN),
+    };
+    const build = (live) => {
     const stats = [];
     if (this.config.show_status !== false) {
       stats.push('<div class="stat"><small>Status</small><strong>'+safe(label)+'</strong></div>');
     }
     if (this.config.show_progress !== false) {
-      stats.push('<div class="stat"><small>'+(de?"Fortschritt":"Progress")+'</small><strong>'+(active&&duration?percent+" %":"–")+'</strong></div>');
+      stats.push('<div class="stat"><small>'+(de?"Fortschritt":"Progress")+'</small><strong data-live="progress">'+live.progress+'</strong></div>');
     }
     if (this.config.show_remaining !== false) {
-      stats.push('<div class="stat"><small>'+(de?"Restzeit":"Remaining")+'</small><strong>'+(active&&duration?Math.ceil((duration-position)/60)+" min":"–")+'</strong></div>');
+      stats.push('<div class="stat"><small>'+(de?"Restzeit":"Remaining")+'</small><strong data-live="remaining">'+live.remaining+'</strong></div>');
     }
     const statsHtml = stats.length ? '<div class="stats">'+stats.join("")+'</div>' : '';
-    this.shadowRoot.innerHTML='<style>:host{display:block}*{box-sizing:border-box}.card{background:linear-gradient(155deg,#232c3b,#12161e 65%);color:#f4f5f8;border:1px solid #ffffff18;border-radius:24px;overflow:hidden;font-family:var(--primary-font-family,system-ui);box-shadow:0 10px 30px #0002}.hero{height:215px;position:relative;background:radial-gradient(ellipse at 65% 10%,#77491f,#121a26 75%)}.art{width:100%;height:100%;object-fit:cover;opacity:.68}.hero:after{content:"";position:absolute;inset:0;background:linear-gradient(transparent 15%,#141a25)}.brand{position:absolute;z-index:1;left:22px;top:22px;font-size:21px;font-weight:750}.brand b,.accent{color:#f1a248}.device{position:absolute;z-index:1;top:22px;right:20px;border-radius:18px;padding:6px 10px;background:#121820bc;font-size:12px}.content{position:relative;margin-top:-57px;padding:0 22px 23px;z-index:2}.eyebrow{color:#f1a248;font-size:11px;font-weight:750;letter-spacing:2px;text-transform:uppercase}.title{font-size:clamp(22px,5vw,31px);font-weight:800;margin:9px 0 4px;line-height:1.2}.sub{color:#bac2cd;font-size:13px}.track{height:5px;border-radius:5px;background:#ffffff27;overflow:hidden;margin:24px 0 8px}.fill{height:100%;background:linear-gradient(90deg,#e47f35,#f9b655)}.times{display:flex;justify-content:space-between;color:#b6bfcc;font-size:12px;font-variant-numeric:tabular-nums}.stats{display:flex;gap:10px;margin-top:22px}.stat{flex:1;text-align:center;border:1px solid #ffffff13;background:#ffffff0d;border-radius:13px;padding:12px 5px}.stat small{display:block;color:#a5b2c3;margin-bottom:6px}.stat strong{font-size:13px}.details{cursor:pointer;margin-top:20px;border:0;background:transparent;color:#f3ab59;text-decoration:underline;text-underline-offset:4px;font:inherit;font-size:12px;padding:0}@media(max-width:420px){.content{padding:0 15px 18px}.brand{left:15px}.device{right:15px}}</style><article class="card"><div class="hero">'+image+'<span class="brand"><b>▶</b> Infuse</span><span class="device">'+safe(this.config.title||a.friendly_name||this.config.entity)+'</span></div><div class="content"><div class="eyebrow">'+safe(label)+'</div><h2 class="title">'+safe(title)+'</h2><div class="sub">'+safe(subtitle)+'</div><div class="track"><div class="fill" style="width:'+percent+'%"></div></div><div class="times"><span>'+InfuseNowPlayingCard.clock(active?position:NaN)+'</span><span>'+InfuseNowPlayingCard.clock(active&&duration?duration-position:NaN)+'</span></div>'+statsHtml+'<button class="details" type="button">'+(de?"Gerätedetails anzeigen":"View device details")+'</button></div></article>';
+    return '<style>:host{display:block;height:100%}*{box-sizing:border-box}.card{display:flex;flex-direction:column;height:100%;background:linear-gradient(155deg,#232c3b,#12161e 65%);color:#f4f5f8;border:1px solid #ffffff18;border-radius:24px;overflow:hidden;font-family:var(--primary-font-family,system-ui);box-shadow:0 10px 30px #0002}.hero{flex:1 1 215px;min-height:110px;position:relative;background:radial-gradient(ellipse at 65% 10%,#77491f,#121a26 75%)}.art{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.68}.hero:after{content:"";position:absolute;inset:0;background:linear-gradient(transparent 15%,#141a25)}.brand{position:absolute;z-index:1;left:22px;top:22px;font-size:21px;font-weight:750}.brand b,.accent{color:#f1a248}.device{position:absolute;z-index:1;top:22px;right:20px;border-radius:18px;padding:6px 10px;background:#121820bc;font-size:12px}.content{flex:none;position:relative;margin-top:-57px;padding:0 22px 23px;z-index:2}.eyebrow{color:#f1a248;font-size:11px;font-weight:750;letter-spacing:2px;text-transform:uppercase}.title{font-size:clamp(22px,5vw,31px);font-weight:800;margin:9px 0 4px;line-height:1.2}.sub{color:#bac2cd;font-size:13px}.track{height:5px;border-radius:5px;background:#ffffff27;overflow:hidden;margin:24px 0 8px}.fill{height:100%;background:linear-gradient(90deg,#e47f35,#f9b655)}.times{display:flex;justify-content:space-between;color:#b6bfcc;font-size:12px;font-variant-numeric:tabular-nums}.stats{display:flex;gap:10px;margin-top:22px}.stat{flex:1;text-align:center;border:1px solid #ffffff13;background:#ffffff0d;border-radius:13px;padding:12px 5px}.stat small{display:block;color:#a5b2c3;margin-bottom:6px}.stat strong{font-size:13px}.details{cursor:pointer;margin-top:20px;border:0;background:transparent;color:#f3ab59;text-decoration:underline;text-underline-offset:4px;font:inherit;font-size:12px;padding:0}@media(max-width:420px){.content{padding:0 15px 18px}.brand{left:15px}.device{right:15px}}</style><article class="card"><div class="hero">'+image+'<span class="brand"><b>▶</b> Infuse</span><span class="device">'+safe(this.config.title||a.friendly_name||this.config.entity)+'</span></div><div class="content"><div class="eyebrow">'+safe(label)+'</div><h2 class="title">'+safe(title)+'</h2><div class="sub">'+safe(subtitle)+'</div><div class="track"><div class="fill" data-live="percent" style="width:'+live.percent+'%"></div></div><div class="times"><span data-live="position">'+live.position+'</span><span data-live="left">'+live.left+'</span></div>'+statsHtml+'<button class="details" type="button">'+(de?"Gerätedetails anzeigen":"View device details")+'</button></div></article>';
+    };
+    if (!infuseUpdateCard(this, build, live)) return;
     this.shadowRoot.querySelector("button.details").onclick=()=>this.dispatchEvent(new CustomEvent("hass-more-info",{bubbles:true,composed:true,detail:{entityId:this.config.entity}}));
   }
 }
@@ -145,31 +184,44 @@ class InfuseHouseholdCard extends HTMLElement {
     const infuse=[...new Set(candidates.filter(id=>id.toLowerCase().includes("infuse")))];
     return {entities:infuse.length?infuse:[candidates[0]||"media_player.select_entity"]};
   }
-  getCardSize(){return Math.max(3,(this.config?.entities?.length||1)*2);}
+  getCardSize(){return 2+(this.config?.entities?.length||1)*3;}
+  getGridOptions(){return {columns:12,min_columns:6};}
   static escape(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
   static clock(value){if(!Number.isFinite(value))return "–:––";const s=Math.max(0,Math.floor(value));return (Math.floor(s/3600)?Math.floor(s/3600)+":"+String(Math.floor(s/60)%60).padStart(2,"0"):String(Math.floor(s/60)))+":"+String(s%60).padStart(2,"0");}
   render(){
     if(!this.config||!this._hass)return;
     const safe=InfuseHouseholdCard.escape, de=(this._hass.language||"en").startsWith("de");
+    const live={};
+    for(const [index,id] of this.config.entities.entries())this._liveValues(live,index,this._hass.states[id]||{});
+    const build=live=>{
     let playing=0,paused=0;
-    const entries=this.config.entities.map(id=>{
+    const entries=this.config.entities.map((id,index)=>{
       const entity=this._hass.states[id]||{},a=entity.attributes||{},s=entity.state||"unavailable";
       if(s==="playing")playing++;if(s==="paused")paused++;
       const active=s==="playing"||s==="paused",online=!["unavailable","unknown"].includes(s);
       const label=s==="playing"?(de?"Läuft":"Playing"):s==="paused"?(de?"Pausiert":"Paused"):online?(de?"Bereit":"Idle"):"Offline";
       const title=active?(a.media_title||"Infuse"):(de?"Keine Wiedergabe":"Nothing playing");
-      const subtitle=a.media_series_title?(a.media_series_title+" · "+[a.media_season!=null?"S"+a.media_season:"",a.media_episode!=null?"E"+a.media_episode:""].filter(Boolean).join(" ")):label;
-      const duration=Number(a.media_duration)||0;let position=Number(a.media_position)||0;
-      if(s==="playing"&&a.media_position_updated_at){const stamp=Date.parse(a.media_position_updated_at);if(Number.isFinite(stamp))position+=Math.max(0,(Date.now()-stamp)/1000);}
-      position=duration?Math.min(duration,position):position;
-      const percent=active&&duration?Math.min(100,Math.round(position/duration*100)):0;
+      const subtitle=a.media_series_title?[a.media_series_title,infuseEpisodeLabel(a)].filter(Boolean).join(" · "):label;
       const picture=active&&a.entity_picture?'<img src="'+safe(a.entity_picture)+'" alt="">':'<span class="posterempty">▶</span>';
       const sensor=this.config.profile_entities?.[id];
       const profile=sensor&&this._hass.states[sensor]?.state&&!["unknown","unavailable"].includes(this._hass.states[sensor].state)?'<div class="profile">'+(de?"Externes Profil: ":"External profile: ")+safe(this._hass.states[sensor].state)+'</div>':"";
-      return '<button class="entry" data-id="'+safe(id)+'"><div class="poster">'+picture+'</div><div class="info"><div class="row"><strong>'+safe(a.friendly_name||id)+'</strong><span class="status '+(s==="playing"?"live":"")+'">'+safe(label)+'</span></div><div class="title">'+safe(title)+'</div><div class="subtitle">'+safe(subtitle)+'</div><div class="track"><div class="fill" style="width:'+percent+'%"></div></div><div class="bottom"><span>'+InfuseHouseholdCard.clock(active?position:NaN)+' / '+InfuseHouseholdCard.clock(active&&duration?duration:NaN)+'</span><span>'+percent+'%</span></div>'+profile+'</div></button>';
+      return '<button class="entry" data-id="'+safe(id)+'"><div class="poster">'+picture+'</div><div class="info"><div class="row"><strong>'+safe(a.friendly_name||id)+'</strong><span class="status '+(s==="playing"?"live":"")+'">'+safe(label)+'</span></div><div class="title">'+safe(title)+'</div><div class="subtitle">'+safe(subtitle)+'</div><div class="track"><div class="fill" data-live="percent'+index+'" style="width:'+live["percent"+index]+'%"></div></div><div class="bottom"><span data-live="time'+index+'">'+live["time"+index]+'</span><span data-live="progress'+index+'">'+live["progress"+index]+'</span></div>'+profile+'</div></button>';
     });
-    this.shadowRoot.innerHTML='<style>:host{display:block}*{box-sizing:border-box}.card{background:linear-gradient(150deg,#222b37,#121720);border:1px solid #ffffff17;border-radius:22px;padding:20px;color:#f5f6f9;font-family:var(--primary-font-family,system-ui);box-shadow:0 8px 26px #0002}.head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px;flex-wrap:wrap}.brand{font-size:23px;font-weight:750;letter-spacing:-.5px}.brand em{font-style:normal;color:#f3a54a}.count{font-size:12px;color:#bac5d3;padding:8px 11px;border:1px solid #ffffff20;border-radius:999px}.entries{display:grid;gap:11px}.entry{display:flex;align-items:stretch;text-align:left;gap:16px;background:#ffffff0a;color:inherit;border:1px solid #ffffff15;border-radius:15px;padding:12px;width:100%;cursor:pointer;font:inherit}.entry:hover{background:#ffffff12}.entry:focus-visible{outline:2px solid #f3a54a}.poster{width:75px;min-width:75px;min-height:105px;background:#293443;border-radius:9px;overflow:hidden;display:grid;place-items:center}.poster img{height:100%;width:100%;object-fit:cover}.posterempty{font-size:25px;color:#f3a54a}.info{flex:1;min-width:0}.row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}.row strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.status{font-size:11px;color:#aeb8c5;white-space:nowrap}.status.live{color:#8ce4a6}.title{font-weight:700;font-size:17px;margin:9px 0 4px;overflow-wrap:anywhere}.subtitle{color:#aeb8c5;font-size:12px;overflow-wrap:anywhere}.track{height:4px;background:#ffffff20;border-radius:3px;margin:16px 0 7px;overflow:hidden}.fill{height:100%;background:linear-gradient(90deg,#e58335,#f9b756)}.bottom{display:flex;justify-content:space-between;color:#aeb8c5;font-variant-numeric:tabular-nums;font-size:11px}.profile{color:#f3a54a;margin-top:7px;font-size:11px}@media(max-width:420px){.card{padding:14px}.poster{width:58px;min-width:58px;min-height:86px}.entry{gap:10px;padding:10px}.title{font-size:14px}}</style><section class="card"><div class="head"><div class="brand"><em>▶</em> '+safe(this.config.title||"Infuse")+'</div><span class="count">'+playing+' '+(de?"aktiv":"playing")+' · '+paused+' '+(de?"pausiert":"paused")+'</span></div><div class="entries">'+entries.join("")+'</div></section>';
+    return '<style>:host{display:block}*{box-sizing:border-box}.card{background:linear-gradient(150deg,#222b37,#121720);border:1px solid #ffffff17;border-radius:22px;padding:20px;color:#f5f6f9;font-family:var(--primary-font-family,system-ui);box-shadow:0 8px 26px #0002}.head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px;flex-wrap:wrap}.brand{font-size:23px;font-weight:750;letter-spacing:-.5px}.brand em{font-style:normal;color:#f3a54a}.count{font-size:12px;color:#bac5d3;padding:8px 11px;border:1px solid #ffffff20;border-radius:999px}.entries{display:grid;gap:11px}.entry{display:flex;align-items:stretch;text-align:left;gap:16px;background:#ffffff0a;color:inherit;border:1px solid #ffffff15;border-radius:15px;padding:12px;width:100%;cursor:pointer;font:inherit}.entry:hover{background:#ffffff12}.entry:focus-visible{outline:2px solid #f3a54a}.poster{width:75px;min-width:75px;min-height:105px;background:#293443;border-radius:9px;overflow:hidden;display:grid;place-items:center}.poster img{height:100%;width:100%;object-fit:cover}.posterempty{font-size:25px;color:#f3a54a}.info{flex:1;min-width:0}.row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}.row strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.status{font-size:11px;color:#aeb8c5;white-space:nowrap}.status.live{color:#8ce4a6}.title{font-weight:700;font-size:17px;margin:9px 0 4px;overflow-wrap:anywhere}.subtitle{color:#aeb8c5;font-size:12px;overflow-wrap:anywhere}.track{height:4px;background:#ffffff20;border-radius:3px;margin:16px 0 7px;overflow:hidden}.fill{height:100%;background:linear-gradient(90deg,#e58335,#f9b756)}.bottom{display:flex;justify-content:space-between;color:#aeb8c5;font-variant-numeric:tabular-nums;font-size:11px}.profile{color:#f3a54a;margin-top:7px;font-size:11px}@media(max-width:420px){.card{padding:14px}.poster{width:58px;min-width:58px;min-height:86px}.entry{gap:10px;padding:10px}.title{font-size:14px}}</style><section class="card"><div class="head"><div class="brand"><em>▶</em> '+safe(this.config.title||"Infuse")+'</div><span class="count">'+playing+' '+(de?"aktiv":"playing")+' · '+paused+' '+(de?"pausiert":"paused")+'</span></div><div class="entries">'+entries.join("")+'</div></section>';
+    };
+    if(!infuseUpdateCard(this,build,live))return;
     this.shadowRoot.querySelectorAll("button.entry").forEach(button=>button.onclick=()=>this.dispatchEvent(new CustomEvent("hass-more-info",{bubbles:true,composed:true,detail:{entityId:button.dataset.id}})));
+  }
+  /** Values that change every second, keyed by the player's list position. */
+  _liveValues(live,index,entity){
+    const a=entity.attributes||{},s=entity.state,active=s==="playing"||s==="paused";
+    const duration=Number(a.media_duration)||0;let position=Number(a.media_position)||0;
+    if(s==="playing"&&a.media_position_updated_at){const stamp=Date.parse(a.media_position_updated_at);if(Number.isFinite(stamp))position+=Math.max(0,(Date.now()-stamp)/1000);}
+    position=duration?Math.min(duration,position):position;
+    const percent=active&&duration?Math.min(100,Math.round(position/duration*100)):0;
+    live["percent"+index]=percent;
+    live["progress"+index]=percent+"%";
+    live["time"+index]=InfuseHouseholdCard.clock(active?position:NaN)+" / "+InfuseHouseholdCard.clock(active&&duration?duration:NaN);
   }
   connectedCallback(){this.timer=setInterval(()=>this.render(),1000);}
   disconnectedCallback(){clearInterval(this.timer);}

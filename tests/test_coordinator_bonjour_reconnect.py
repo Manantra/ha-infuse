@@ -118,13 +118,13 @@ def make_coordinator(module, hass=None, client=None):
 
 
 @pytest.mark.asyncio
-async def test_reconnect_when_home_assistant_cache_stays_stale(coordinator_module, monkeypatch):
+async def test_reconnect_on_port_known_to_home_assistant(coordinator_module, monkeypatch):
     module, _ = coordinator_module
     calls = []
 
     async def resolver(_hass, _service, _host, *, fresh):
         calls.append(fresh)
-        return NEW if fresh else OLD
+        return NEW
 
     monkeypatch.setattr(module, "async_resolve_endpoint", resolver)
     coordinator = make_coordinator(module)
@@ -132,12 +132,12 @@ async def test_reconnect_when_home_assistant_cache_stays_stale(coordinator_modul
     assert result.state == "idle"
     assert coordinator.client.endpoint == NEW
     assert coordinator.client.calls == [OLD, NEW]
-    assert calls == [False, True]
-    assert coordinator.last_resolution == "fresh"
+    assert calls == [False]
+    assert coordinator.last_resolution == "home_assistant"
     assert coordinator.endpoint_changes == 1
     # Once the target port has been fixed, no additional mDNS queries are needed.
     assert (await coordinator._async_update_data()).state == "idle"
-    assert calls == [False, True]
+    assert calls == [False]
 
 
 @pytest.mark.asyncio
@@ -155,15 +155,15 @@ async def test_offline_does_not_spin_repeated_bonjour_queries(coordinator_module
     coordinator = make_coordinator(module)
     with pytest.raises(module.UpdateFailed):
         await coordinator._async_update_data()
-    assert calls == [False, True]
+    assert calls == [False]
     ticks[0] += 2
     with pytest.raises(module.UpdateFailed):
         await coordinator._async_update_data()
-    assert calls == [False, True]  # throttled within 15 seconds
+    assert calls == [False]  # throttled within 15 seconds
     ticks[0] += 16
     with pytest.raises(module.UpdateFailed):
         await coordinator._async_update_data()
-    assert calls == [False, True, False, True]
+    assert calls == [False, False]
     assert coordinator.last_resolution == "no_reachable_new_endpoint"
 
 
@@ -242,7 +242,7 @@ def test_setup_loads_entities_even_while_infuse_http_is_offline():
     setup = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "async_setup_entry")
     calls = [node for node in ast.walk(setup) if isinstance(node, ast.Call)]
     methods = {call.func.attr for call in calls if isinstance(call.func, ast.Attribute)}
-    assert "async_refresh" in methods
+    assert "async_first_refresh" in methods
     assert "async_config_entry_first_refresh" not in methods
     assert "async_start_bonjour_updates" in methods
     assert "async_forward_entry_setups" in methods
@@ -272,7 +272,7 @@ async def test_recover_via_unicast_if_ha_cache_and_fresh_multicast_stay_old(coor
     assert coordinator.client.endpoint == NEW
     assert coordinator.endpoint_changes == 1
     assert coordinator.last_resolution == "direct_unicast"
-    assert mdns_queries == [False, True]
+    assert mdns_queries == [False]
     assert directed_queries == [(SERVICE, HOST)]
     assert (await coordinator._async_update_data()).state == "idle"
     assert len(directed_queries) == 1  # no extra UDP requests after recovery
@@ -365,7 +365,7 @@ async def test_different_service_name_after_foreground_is_recovered(coordinator_
     assert coordinator.client.endpoint == NEW
     assert coordinator._service_name == renamed
     assert coordinator.last_resolution == "direct_ptr_unicast"
-    assert queried == [(SERVICE, False), (SERVICE, True)]
+    assert queried == [(SERVICE, False)]
 
 
 @pytest.mark.asyncio
@@ -390,7 +390,7 @@ async def test_failed_dns_candidates_never_replace_current_endpoint(coordinator_
     assert coordinator.client.endpoint == OLD
     assert coordinator.endpoint_changes == 0
     assert coordinator.last_resolution == "no_reachable_new_endpoint"
-    assert mdns == [False, True]
+    assert mdns == [False]
     assert coordinator.client.calls == [OLD, unreachable, (HOST, 59901)]
 
 

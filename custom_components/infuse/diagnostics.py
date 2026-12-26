@@ -10,8 +10,16 @@ from .const import DOMAIN
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict:
-    coordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
     integration = await async_get_integration(hass, DOMAIN)
+    if coordinator is None:
+        # A disabled or failed entry has no coordinator.
+        return {
+            "integration_version": integration.version,
+            "port": entry.data.get("port"),
+            "discovered": "discovery_name" in entry.data,
+            "connected": False,
+        }
     snapshot = coordinator.data
     return {
         "integration_version": integration.version,

@@ -25,14 +25,16 @@ def flow_module(monkeypatch):
     aiohttp_client = ModuleType("homeassistant.helpers.aiohttp_client")
     selectors = ModuleType("homeassistant.helpers.selector")
 
+    fake_hass = SimpleNamespace(config=SimpleNamespace(language="de"))
+
     class ConfigFlow:
-        hass = object()  # Home Assistant injects hass; our flow does not call super().__init__.
+        hass = fake_hass  # Home Assistant injects hass; our flow does not call super().__init__.
 
         def __init_subclass__(cls, **_kwargs):
             return None
 
         def __init__(self):
-            self.hass = object()
+            self.hass = fake_hass
             self.context = {}
 
         def _async_current_entries(self):
@@ -105,6 +107,11 @@ def flow_module(monkeypatch):
 
     # Tests must not send real UDP 5353 queries to arbitrary example IPs.
     monkeypatch.setattr(module, "async_resolve_unicast", no_direct_srv)
+
+    async def accepted(*_args):
+        return False
+
+    monkeypatch.setattr(module, "tmdb_refuses_token", accepted)
     yield module
     sys.modules.pop(fullname, None)
 

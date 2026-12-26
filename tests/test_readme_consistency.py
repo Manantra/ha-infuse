@@ -89,6 +89,6 @@ def test_advanced_options_and_dev_instructions_remain_accessible():
         "resource_mode: yaml", "requirements-test-ha.txt",
     ):
         assert item in ADVANCED
-    assert "?v=0.2.15" in MIGRATION  # YAML-only users manage versioned resource caching.
+    assert "?v=0.2.16" in MIGRATION  # YAML-only users manage versioned resource caching.
     assert "real Home Assistant Core" in ARCHITECTURE
     assert "tvOS" in ARCHITECTURE

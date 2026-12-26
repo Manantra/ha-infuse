@@ -1,0 +1,89 @@
+blueprint:
+  name: Infuse cinema lighting
+  description: >-
+    Runs your actions when Infuse starts, pauses or stops. Short connection
+    losses and unavailable devices do not count as a stop unless they last.
+  domain: automation
+  source_url: https://github.com/Manantra/ha-infuse/blob/main/blueprints/automation/infuse/cinema_lighting.yaml
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    player:
+      name: Infuse player
+      selector:
+        entity:
+          filter:
+            - integration: infuse
+              domain: media_player
+    play_actions:
+      name: When playback starts or resumes
+      default: []
+      selector:
+        action:
+    pause_actions:
+      name: When paused
+      default: []
+      selector:
+        action:
+    stop_actions:
+      name: When stopped
+      default: []
+      selector:
+        action:
+    stop_delay:
+      name: Stop delay
+      description: How long the player must be idle or unavailable first.
+      default: 15
+      selector:
+        number:
+          min: 0
+          max: 300
+          unit_of_measurement: s
+    only_after_sunset:
+      name: Only when the sun is down
+      default: false
+      selector:
+        boolean:
+
+mode: restart
+max_exceeded: silent
+
+variables:
+  dark_only: !input only_after_sunset
+
+trigger_variables:
+  player: !input player
+
+triggers:
+  - trigger: state
+    entity_id: !input player
+    to: playing
+    id: play
+  - trigger: state
+    entity_id: !input player
+    to: paused
+    id: pause
+  # A template keeps counting when the player goes unavailable first, then idle.
+  - trigger: template
+    value_template: "{{ states(player) not in ['playing', 'paused'] }}"
+    for:
+      seconds: !input stop_delay
+    id: stop
+
+conditions:
+  - "{{ not dark_only or is_state('sun.sun', 'below_horizon') }}"
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: play
+        sequence: !input play_actions
+      - conditions:
+          - condition: trigger
+            id: pause
+        sequence: !input pause_actions
+      - conditions:
+          - condition: trigger
+            id: stop
+        sequence: !input stop_actions

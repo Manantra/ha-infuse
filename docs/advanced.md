@@ -39,7 +39,7 @@ For `lovelace: resource_mode: yaml`, manually add one module entry in `configura
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /api/infuse/cards/infuse-dashboard-cards.js?v=0.2.15
+    - url: /api/infuse/cards/infuse-dashboard-cards.js?v=0.2.16
       type: module
 ```
 
@@ -54,6 +54,25 @@ The token is stored in Home Assistant **config entry options**, not inside the i
 With TMDB enabled, the media ID is sent to TMDB for artwork. Poster fetching happens independently of playback state updates and automation events; a missing ID, invalid token, absent poster or failed request leaves the cover empty without breaking local monitoring. Failed requests are temporarily cached, and the artwork cache is bounded.
 
 For episodes, the media-player's main title is the **episode title**; the **series name + season/episode** appears underneath. Attributes include `media_title`, `media_series_title`, `media_season`, and `media_episode`.
+
+A classic 32-digit **API Key** from the same TMDB page works too. Home Assistant checks a newly entered token and reports one that TMDB refuses. Posters use Home Assistant's language unless you choose another one under **Configure**.
+
+## Automation events
+
+| Event | Fired when |
+|---|---|
+| `infuse_playback_started` / `_paused` / `_resumed` / `_idle` | Playback changes to that state |
+| `infuse_state_changed` | Any state change; includes `previous_state` |
+| `infuse_media_changed` | Another title starts, or playback stops |
+| `infuse_playback_finished` | A title ended after at least 90 % progress; includes `kind`, `season`, `episode` and `progress` |
+
+All events contain `device_name`, `title`, `series_title` and `tmdb_id`. All except `infuse_playback_finished` also contain `previous_title`, `previous_series_title` and `previous_tmdb_id`, because the title is empty once playback has stopped. Playback that ends while Infuse is suspended for more than five minutes does not count as finished.
+
+The **Ends at** sensor shows the clock time at which the current title ends while it is playing.
+
+## Lighting blueprint
+
+[Import the cinema lighting blueprint](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FManantra%2Fha-infuse%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Finfuse%2Fcinema_lighting.yaml) to run your own actions when playback starts, pauses or stops. HACS/Marketplace does not install blueprints automatically.
 
 ## Manual installation
 

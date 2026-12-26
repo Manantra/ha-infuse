@@ -119,7 +119,7 @@ class InfuseMediaPlayer(InfuseEntity, MediaPlayerEntity):
         if not data:
             return
         identity = data.item.identity if data.item else None
-        now = dt_util.utcnow()
+        now = self.coordinator.position_measured_at or dt_util.utcnow()
         new_position = data.position
         force = (data.state != self._last_state or identity != self._last_media_id
                  or self._position_updated_at is None)

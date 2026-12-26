@@ -88,3 +88,12 @@ async def test_ptr_discovery_rejects_nonpaired_addresses_without_opening_socket(
     assert await unicast.async_discover_unicast_services('example.com') == ()
     assert await unicast.async_discover_unicast_services('2001:db8::1234') == ()
     assert not touched
+
+
+def test_dots_in_device_name_stay_in_one_dns_label():
+    """"Dr. Miller's TV" is a single DNS-SD instance label (RFC 6763, 4.3)."""
+    name = "Dr. Miller TV 4.0._infuse-np._tcp.local."
+    encoded = unicast._encode_service_name(name)
+    instance = b"Dr. Miller TV 4.0"
+    assert encoded == bytes((len(instance),)) + instance + b"\x0a_infuse-np\x04_tcp\x05local\x00"
+    assert unicast._read_dns_name(encoded, 0)[0] == name

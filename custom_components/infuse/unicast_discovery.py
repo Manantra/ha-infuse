@@ -26,7 +26,10 @@ _MAX_PACKET = 4096
 
 def _encode_dns_name(name: str, *, min_labels: int = 3) -> bytes:
     """Encode DNS labels safely (including the three-label service type)."""
-    labels = name.removesuffix(".").split(".")
+    return _encode_labels(name.removesuffix(".").split("."), min_labels)
+
+
+def _encode_labels(labels: list[str], min_labels: int) -> bytes:
     if len(labels) < min_labels:
         raise ValueError("not a DNS-SD service name")
     parts = []
@@ -42,8 +45,11 @@ def _encode_dns_name(name: str, *, min_labels: int = 3) -> bytes:
 
 
 def _encode_service_name(name: str) -> bytes:
-    """Encode an exact DNS-SD instance name (not just the service type)."""
-    return _encode_dns_name(name, min_labels=4)
+    """Encode an exact DNS-SD instance name (not just the service type).
+
+    The instance is one label and may itself contain dots ("Dr. Miller TV").
+    """
+    return _encode_labels(name.removesuffix(".").rsplit(".", 3), 4)
 
 
 def _read_dns_name(packet: bytes, offset: int) -> tuple[str, int]:

@@ -6,10 +6,10 @@ Always resolve the service again rather than relying on its original SRV port.
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import logging
-
-from zeroconf.asyncio import AsyncZeroconf
+import socket
 
 _LOGGER = logging.getLogger(__name__)
 SERVICE_TYPE = "_infuse-np._tcp.local."
@@ -32,26 +32,43 @@ def _endpoint_from_service(info, preferred_host: str | None) -> tuple[str, int] 
     return host, info.port
 
 
+async def async_resolve_host_ip(host: str) -> str:
+    """Return the IPv4 address of a manually entered host name.
+
+    Bonjour and unicast DNS-SD only deal in addresses. An address or a name
+    that cannot be resolved is returned unchanged.
+    """
+    try:
+        ipaddress.ip_address(host)
+        return host
+    except ValueError:
+        pass
+    try:
+        found = await asyncio.get_running_loop().getaddrinfo(
+            host, None, family=socket.AF_INET, type=socket.SOCK_STREAM,
+        )
+    except (OSError, UnicodeError):
+        return host
+    return found[0][4][0] if found else host
+
+
 async def async_resolve_endpoint(
     hass, service_name: str, preferred_host: str | None = None, *, fresh: bool = False,
 ) -> tuple[str, int] | None:
-    """Look up an Infuse SRV record, optionally bypassing stale HA mDNS cache.
+    """Look up an Infuse SRV record via Home Assistant's shared Zeroconf.
 
-    A short-lived independent resolver is used only when an original discovery
-    is being confirmed or an established connection has failed. Regular polling
-    never starts a separate Bonjour instance.
+    `fresh` is accepted for caller compatibility only. Never open a private
+    `AsyncZeroconf()` here: inside HA it wraps the shared instance, so it gives
+    no fresher answer, and closing it stops Zeroconf for every integration.
+    Stale records are covered by the unicast SRV lookup in unicast_discovery.py.
     """
     if not service_name.lower().endswith("." + SERVICE_TYPE):
         return None
     try:
-        if fresh:
-            async with AsyncZeroconf() as aiozc:
-                info = await aiozc.async_get_service_info(SERVICE_TYPE, service_name, timeout=3000)
-        else:
-            from homeassistant.components import zeroconf as ha_zeroconf
+        from homeassistant.components import zeroconf as ha_zeroconf
 
-            aiozc = await ha_zeroconf.async_get_async_instance(hass)
-            info = await aiozc.async_get_service_info(SERVICE_TYPE, service_name, timeout=3000)
+        aiozc = await ha_zeroconf.async_get_async_instance(hass)
+        info = await aiozc.async_get_service_info(SERVICE_TYPE, service_name, timeout=3000)
     except Exception as exc:  # Network lookup must not abort the config flow
         _LOGGER.debug("Unable to resolve Infuse Bonjour service %s: %s", service_name, exc)
         return None

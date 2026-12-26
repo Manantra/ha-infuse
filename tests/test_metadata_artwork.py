@@ -47,3 +47,14 @@ async def test_missing_tmdb_id_does_not_make_external_request():
     item = model.InfuseItem(kind="episode", title="Pilot")
     assert await metadata.fetch_tmdb_artwork(session, "token", item, "de-DE") is None
     assert not session.requests
+
+
+@pytest.mark.asyncio
+async def test_v3_api_key_is_sent_as_query_parameter():
+    """TMDB shows a 32-digit API key right next to the Read Access Token."""
+    session = FakeSession()
+    key = "0123456789abcdef0123456789abcdef"
+    await metadata.fetch_tmdb_artwork(session, key, model.InfuseItem(kind="movie", tmdb_id="1"), "en-US")
+    kwargs = session.requests[0][1]
+    assert kwargs["params"] == {"language": "en-US", "api_key": key}
+    assert "Authorization" not in kwargs["headers"]
