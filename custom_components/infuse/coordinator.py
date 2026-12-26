@@ -22,7 +22,8 @@ from .api import InfuseClient
 from .discovery import SERVICE_TYPE, async_resolve_endpoint
 from .unicast_discovery import async_discover_unicast_services, async_resolve_unicast
 from .const import (
-    CONF_DISCOVERY_NAME, CONF_LANGUAGE, CONF_TMDB_TOKEN, DEFAULT_LANGUAGE, DOMAIN,
+    CONF_DISCOVERY_NAME, CONF_HOST, CONF_LANGUAGE, CONF_PORT, CONF_TMDB_TOKEN,
+    DEFAULT_LANGUAGE, DOMAIN,
     EVENT_MEDIA_CHANGED, EVENT_PLAYBACK_IDLE, EVENT_PLAYBACK_PAUSED,
     EVENT_PLAYBACK_RESUMED, EVENT_PLAYBACK_STARTED, EVENT_STATE_CHANGED,
 )
@@ -62,6 +63,7 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
         # Bonjour can re-register a different instance name when Infuse resumes.
         # Keep the last validated name without modifying the HA config entry.
         self._service_name: str | None = entry.data.get(CONF_DISCOVERY_NAME)
+        self._loaded_settings = self._entry_settings()
         self._unloading = False
         self.endpoint_changes = 0
         self.last_resolution = "not_attempted"
@@ -80,6 +82,31 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
         self.client.update_endpoint(*endpoint)
         self.endpoint_changes += 1
         _LOGGER.info("Infuse Bonjour endpoint changed: port %s -> %s", previous[1], endpoint[1])
+        return True
+
+    def _entry_settings(self) -> tuple[str, dict]:
+        """Entry values that only a reload can apply."""
+        return self.entry.title, dict(self.entry.options)
+
+    async def async_follow_entry_endpoint(self) -> bool:
+        """Apply a changed host or port in place; return False if a reload is needed.
+
+        A reload would briefly make all entities unavailable and forget the
+        previous snapshot, which loses the next playback event.
+        """
+        if self._entry_settings() != self._loaded_settings:
+            return False
+        self._service_name = self.entry.data.get(CONF_DISCOVERY_NAME)
+        endpoint = self.entry.data[CONF_HOST], self.entry.data[CONF_PORT]
+        if endpoint == self.client.endpoint:
+            return True
+        reachable = await self._async_probe_endpoint(endpoint, "config_entry", set())
+        if reachable is None:
+            if self.last_update_success:
+                # A stale announcement must not replace a working endpoint.
+                return True
+            self._update_endpoint(endpoint)
+        await self.async_refresh()
         return True
 
     async def async_start_bonjour_updates(self) -> None:

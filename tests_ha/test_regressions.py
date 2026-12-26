@@ -141,3 +141,62 @@ async def test_recovered_port_is_not_offered_as_a_second_device(hass):
             form["flow_id"], {"host": "127.0.0.1", "port": 59950, "name": "Copy"},
         )
         assert (result["type"], result["reason"]) == ("abort", "already_configured")
+
+
+async def test_port_change_does_not_reload_or_lose_start_event(hass):
+    """tvOS gives Infuse a new port on resume; entities must stay available."""
+    entry = add_entry(hass, discovered=True)
+    started, states = [], []
+    hass.bus.async_listen("infuse_playback_started", started.append)
+    with patch(API, new_callable=AsyncMock, return_value=IDLE) as api:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        coordinator = hass.data["infuse"][entry.entry_id]
+        hass.bus.async_listen(
+            EVENT_STATE_CHANGED, lambda event: states.append(event.data["new_state"].state),
+        )
+        api.return_value = Playback("playing", 1, 100, MOVIE)
+        await discover(hass, 59901)
+        assert entry.data["port"] == 59901
+        assert hass.data["infuse"][entry.entry_id] is coordinator
+        assert coordinator.client.endpoint == ("127.0.0.1", 59901)
+        assert len(started) == 1
+        assert "unavailable" not in states
+
+
+async def test_stale_announcement_keeps_working_endpoint(hass):
+    entry = add_entry(hass, discovered=True)
+
+    async def only_current_port(client):
+        if client.endpoint[1] != 59900:
+            raise aiohttp.ClientConnectionError
+        return IDLE
+
+    with patch(API, only_current_port):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await discover(hass, 59901)
+        assert hass.data["infuse"][entry.entry_id].client.endpoint == ("127.0.0.1", 59900)
+        assert player(hass).state == "idle"
+
+
+async def test_offline_device_follows_new_address_from_entry(hass):
+    entry = add_entry(hass, discovered=True)
+    with patch(API, new_callable=AsyncMock, side_effect=aiohttp.ClientConnectionError):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await discover(hass, 59901, host="127.0.0.2")
+        assert hass.data["infuse"][entry.entry_id].client.endpoint == ("127.0.0.2", 59901)
+
+
+async def test_option_and_title_changes_still_reload(hass):
+    entry = add_entry(hass)
+    with patch(API, new_callable=AsyncMock, return_value=IDLE):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        first = hass.data["infuse"][entry.entry_id]
+        hass.config_entries.async_update_entry(entry, options={"poll_interval": 30})
+        await hass.async_block_till_done()
+        second = hass.data["infuse"][entry.entry_id]
+        assert second is not first
+        assert second.update_interval.total_seconds() == 30
+        hass.config_entries.async_update_entry(entry, title="Renamed")
+        await hass.async_block_till_done()
+        assert hass.data["infuse"][entry.entry_id] is not second

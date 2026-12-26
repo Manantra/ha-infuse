@@ -131,7 +131,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Restart cleanly when poll interval or optional TMDB settings change."""
+    """Follow a new endpoint in place; reload only for changed settings."""
+    coordinator: InfuseCoordinator | None = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if coordinator is not None and await coordinator.async_follow_entry_endpoint():
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 
