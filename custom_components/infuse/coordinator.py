@@ -19,7 +19,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import InfuseClient
-from .discovery import SERVICE_TYPE, async_resolve_endpoint
+from .discovery import SERVICE_TYPE, async_resolve_endpoint, async_resolve_host_ip
 from .unicast_discovery import async_discover_unicast_services, async_resolve_unicast
 from .const import (
     CONF_DISCOVERY_NAME, CONF_HOST, CONF_LANGUAGE, CONF_PORT, CONF_TMDB_TOKEN,
@@ -144,9 +144,10 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
             for name in sorted(names):
                 if self._unloading:
                     return
-                endpoint = await async_resolve_endpoint(
-                    self.hass, name, self.client.endpoint[0], fresh=False,
-                )
+                address = await async_resolve_host_ip(self.client.endpoint[0])
+                endpoint = self._keep_hostname(address, await async_resolve_endpoint(
+                    self.hass, name, address, fresh=False,
+                ))
                 if endpoint is None:
                     continue
                 # Exact service name may legitimately move to a new IP.
@@ -185,11 +186,20 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
             self._bonjour_browser = None
             self.hass.async_create_task(browser.async_cancel())
 
+    def _keep_hostname(
+        self, address: str | None, endpoint: tuple[str, int] | None,
+    ) -> tuple[str, int] | None:
+        """Map the configured host's own address back to its configured name."""
+        if endpoint is not None and endpoint[0] == address:
+            return self.client.endpoint[0], endpoint[1]
+        return endpoint
+
     async def _async_probe_endpoint(
         self, endpoint: tuple[str, int] | None, resolution: str,
-        tried: set[tuple[str, int]],
+        tried: set[tuple[str, int]], address: str | None = None,
     ) -> Playback | None:
         """Probe candidate independently; never replace a working endpoint with a stale one."""
+        endpoint = self._keep_hostname(address, endpoint)
         if endpoint is None or endpoint in tried:
             return None
         tried.add(endpoint)
@@ -231,19 +241,19 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
         self._last_rediscovery = monotonic()
         self.recovery_attempts += 1
         tried: set[tuple[str, int]] = {self.client.endpoint}
-        host = self.client.endpoint[0]
+        host = await async_resolve_host_ip(self.client.endpoint[0])
         service = self._service_name
         if service:
             # Only one lookup: HA has a single shared Zeroconf, so asking twice
             # just waits another three seconds for the same answer.
             endpoint = await async_resolve_endpoint(self.hass, service, host, fresh=False)
-            playback = await self._async_probe_endpoint(endpoint, "home_assistant", tried)
+            playback = await self._async_probe_endpoint(endpoint, "home_assistant", tried, host)
             if playback is not None:
                 return playback
             # A direct SRV query also works on HAOS installations that miss
             # multicast responses after Infuse changes its ephemeral port.
             endpoint = await async_resolve_unicast(service, host)
-            playback = await self._async_probe_endpoint(endpoint, "direct_unicast", tried)
+            playback = await self._async_probe_endpoint(endpoint, "direct_unicast", tried, host)
             if playback is not None:
                 return playback
 
@@ -254,7 +264,7 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
             if self._unloading:
                 break
             endpoint = await async_resolve_unicast(name, host)
-            playback = await self._async_probe_endpoint(endpoint, "direct_ptr_unicast", tried)
+            playback = await self._async_probe_endpoint(endpoint, "direct_ptr_unicast", tried, host)
             if playback is not None:
                 self._service_name = name
                 return playback

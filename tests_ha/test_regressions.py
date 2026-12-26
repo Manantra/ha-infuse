@@ -237,3 +237,46 @@ async def test_unloading_during_background_recovery_is_clean(hass):
         assert await asyncio.wait_for(hass.config_entries.async_setup(entry.entry_id), 2)
         assert await hass.config_entries.async_unload(entry.entry_id)
         assert entry.entry_id not in hass.data["infuse"]
+
+
+async def test_unexpected_setup_error_is_logged(hass, caplog):
+    """The dialog says "Check logs", so there must be something to find."""
+    from custom_components.infuse.config_flow import InfuseConfigFlow
+
+    flow = InfuseConfigFlow()
+    flow.hass = hass
+    with patch(API, new_callable=AsyncMock, side_effect=KeyError("boom")):
+        assert await flow._test_connection("127.0.0.1", 1) == "unknown"
+    assert "KeyError" in caplog.text
+
+
+async def test_diagnostics_of_disabled_entry(hass):
+    from custom_components.infuse.diagnostics import async_get_config_entry_diagnostics
+
+    result = await async_get_config_entry_diagnostics(hass, add_entry(hass))
+    assert result["connected"] is False
+    assert "127.0.0.1" not in str(result)
+
+
+async def test_hostname_entry_recovers_and_keeps_its_hostname(hass):
+    """Bonjour answers with IPs, but the form also accepts a host name."""
+    entry = add_entry(hass, host="appletv.lan")
+
+    async def only_new_port(client):
+        if client.endpoint != ("appletv.lan", 59901):
+            raise aiohttp.ClientConnectionError
+        return IDLE
+
+    with (
+        patch(API, only_new_port),
+        patch(BASE + "coordinator.async_resolve_host_ip", new_callable=AsyncMock, return_value="192.0.2.5"),
+        patch(BASE + "coordinator.async_discover_unicast_services", new_callable=AsyncMock,
+              return_value=(SERVICE,)) as names,
+        patch(BASE + "coordinator.async_resolve_unicast", new_callable=AsyncMock,
+              return_value=("192.0.2.5", 59901)),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        names.assert_awaited_once_with("192.0.2.5")
+        assert hass.data["infuse"][entry.entry_id].client.endpoint == ("appletv.lan", 59901)
+        assert player(hass).state == "idle"

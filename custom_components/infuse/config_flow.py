@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import aiohttp
 import voluptuous as vol
 
@@ -21,6 +23,8 @@ from .const import (
 )
 from .model import InfuseInvalidResponse
 from .unicast_discovery import async_resolve_unicast
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _initial_artwork_options(user_input: dict) -> dict[str, str]:
@@ -49,6 +53,7 @@ class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         except (InfuseInvalidResponse, ValueError, TypeError):
             return "invalid_response"
         except Exception:
+            _LOGGER.exception("Unexpected error while testing the Infuse connection")
             return "unknown"
         return None
 

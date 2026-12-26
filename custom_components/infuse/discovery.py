@@ -6,8 +6,10 @@ Always resolve the service again rather than relying on its original SRV port.
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import logging
+import socket
 
 _LOGGER = logging.getLogger(__name__)
 SERVICE_TYPE = "_infuse-np._tcp.local."
@@ -28,6 +30,26 @@ def _endpoint_from_service(info, preferred_host: str | None) -> tuple[str, int] 
     if not host:
         return None
     return host, info.port
+
+
+async def async_resolve_host_ip(host: str) -> str:
+    """Return the IPv4 address of a manually entered host name.
+
+    Bonjour and unicast DNS-SD only deal in addresses. An address or a name
+    that cannot be resolved is returned unchanged.
+    """
+    try:
+        ipaddress.ip_address(host)
+        return host
+    except ValueError:
+        pass
+    try:
+        found = await asyncio.get_running_loop().getaddrinfo(
+            host, None, family=socket.AF_INET, type=socket.SOCK_STREAM,
+        )
+    except (OSError, UnicodeError):
+        return host
+    return found[0][4][0] if found else host
 
 
 async def async_resolve_endpoint(
