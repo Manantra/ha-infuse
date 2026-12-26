@@ -324,7 +324,8 @@ async def test_real_ha_fresh_bonjour_lookup_keeps_shared_zeroconf_running(
 
     from custom_components.infuse.discovery import async_resolve_endpoint
 
-    hass_zc = HaZeroconf()
+    # Loopback keeps the test independent of multicast on the runner.
+    hass_zc = HaZeroconf(interfaces=["127.0.0.1"])
     shared = HaAsyncZeroconf(zc=hass_zc)
     # Let monkeypatch undo the catcher's class-level patches after the test.
     for name in ("__new__", "__init__"):
