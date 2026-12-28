@@ -8,7 +8,7 @@ The optional TMDB enrichment uses a user-provided API read access token to look 
 
 ## Device identity and accounts
 
-Bonjour service instance names form unique IDs. Multiple devices remain independent even if they play the same media or use the same iCloud account. Dynamic service ports are refreshed by discovery. Manual host:port entries may require reconfiguration when the port changes.
+Infuse names its Bonjour service after the device type, so two iPhones can both appear as `Infuse (iPhone)`. Discovered entries therefore also store the device's mDNS host name (for example `living-room.local`). A new port, address or service name is followed only when the host name or the address matches; a namesake is offered as a separate device. Entries from older versions learn their host name the next time the device is seen at its stored address; if that address changed before the upgrade, use **Reconfigure** or add the device again. Multiple devices remain independent even if they play the same media or use the same iCloud account. Dynamic service ports are refreshed by discovery. Manual host:port entries may require reconfiguration when the port changes.
 
 The Firecore Now Playing API does not expose Apple TV profile identity or iCloud account identification. A profile can be displayed only if another independently verified Home Assistant entity provides that information; it is labeled external.
 

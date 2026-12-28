@@ -28,11 +28,11 @@ On Apple TV, tvOS may suspend Infuse and its HTTP service in the background. A t
 
 ## Diagnostics and automatic recovery details
 
-Infuse Now Playing polls the read-only `GET /nowplaying` endpoint. It monitors Bonjour service changes and validates a new endpoint over HTTP before switching ports. It can also query the **already paired device** directly for its DNS-SD SRV record over UDP 5353, and query that same device for PTR records if a service instance has been renamed. The integration does **not** probe arbitrary devices or scan the network. When automatic discovery fails, recovery discovery is limited to **one attempt every 15 seconds per device**.
+Infuse Now Playing polls the read-only `GET /nowplaying` endpoint. It monitors Bonjour service changes and validates a new endpoint over HTTP before switching ports. It can also query the **already paired device** directly for its DNS-SD SRV record over UDP 5353, and query that same device for PTR records if a service instance has been renamed. Because phones of the same type can swap service names, recovery also compares the host names of all Infuse services currently announced through Bonjour. The integration does **not** probe arbitrary devices or scan the network. When automatic discovery fails, recovery discovery is limited to **one attempt every 15 seconds per device**.
 
 An offline device can remain configured and be represented as `unavailable`. The integration retains existing Home Assistant entities, configuration and automations rather than deleting and recreating the device.
 
-Useful diagnostics include `connected`, `active_port`, `last_bonjour_resolution`, `recovery_attempts`, `last_connection_error`, `last_successful_contact`, `service_name_changed`, and `tmdb_configured`. `no_reachable_new_endpoint` means available recovery methods could not find a working HTTP listener. Credentials and device addresses are redacted from the integration's diagnostics.
+Useful diagnostics include `connected`, `active_port`, `last_bonjour_resolution`, `recovery_attempts`, `last_connection_error`, `last_successful_contact`, `service_name_changed`, `service_hostname_known`, and `tmdb_configured`. `no_reachable_new_endpoint` means available recovery methods could not find a working HTTP listener. `address_used_by_other_device` means your router gave this device's last address to another configured Infuse device; it is found again once Infuse is opened on it. Credentials and device addresses are redacted from the integration's diagnostics.
 
 ## Dashboard cards not showing or still using an old version
 
