@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 import aiohttp
 import pytest
+from zeroconf import ServiceStateChange
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.infuse.discovery import ResolvedService
@@ -245,3 +246,35 @@ async def test_phones_that_swap_service_names_keep_their_entries(hass, network):
     assert endpoint(hass, first) == ("192.0.2.10", 3)
     assert endpoint(hass, second) == ("192.0.2.20", 4)
     assert len(hass.config_entries.async_entries("infuse")) == 2
+
+
+@pytest.mark.parametrize("ip", ["192.0.2.10", "192.0.2.77"])
+async def test_recovery_finds_own_host_after_name_swap(hass, network, ip):
+    """The announcement may arrive before the API answers, or get lost."""
+    entry = await add(hass, network)
+    coordinator = hass.data["infuse"][entry.entry_id]
+    network.online = {("192.0.2.20", 4)}
+    network.services = {
+        NAME: ResolvedService(("192.0.2.20", 4), OTHER),
+        NAME_2: ResolvedService((ip, 3), OWN),
+    }
+    for name in (NAME, NAME_2):
+        coordinator._on_bonjour_change(None, None, name, ServiceStateChange.Added)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert endpoint(hass, entry) == ("192.0.2.10", 1)  # Not answering yet.
+    network.online.add((ip, 3))
+    coordinator._last_rediscovery = float("-inf")
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert coordinator.last_update_success
+    assert endpoint(hass, entry) == (ip, 3)
+    assert entry.data["discovery_name"] == NAME_2
+
+
+async def test_recovery_forgets_removed_services(hass, network):
+    entry = await add(hass, network)
+    coordinator = hass.data["infuse"][entry.entry_id]
+    coordinator._on_bonjour_change(None, None, NAME_2, ServiceStateChange.Added)
+    coordinator._on_bonjour_change(None, None, NAME_2, ServiceStateChange.Removed)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert coordinator._announced_services == set()

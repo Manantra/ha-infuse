@@ -28,7 +28,7 @@ On Apple TV, tvOS may suspend Infuse and its HTTP service in the background. A t
 
 ## Diagnostics and automatic recovery details
 
-Infuse Now Playing polls the read-only `GET /nowplaying` endpoint. It monitors Bonjour service changes and validates a new endpoint over HTTP before switching ports. It can also query the **already paired device** directly for its DNS-SD SRV record over UDP 5353, and query that same device for PTR records if a service instance has been renamed. The integration does **not** probe arbitrary devices or scan the network. When automatic discovery fails, recovery discovery is limited to **one attempt every 15 seconds per device**.
+Infuse Now Playing polls the read-only `GET /nowplaying` endpoint. It monitors Bonjour service changes and validates a new endpoint over HTTP before switching ports. It can also query the **already paired device** directly for its DNS-SD SRV record over UDP 5353, and query that same device for PTR records if a service instance has been renamed. Because phones of the same type can swap service names, recovery also compares the host names of all Infuse services currently announced through Bonjour. The integration does **not** probe arbitrary devices or scan the network. When automatic discovery fails, recovery discovery is limited to **one attempt every 15 seconds per device**.
 
 An offline device can remain configured and be represented as `unavailable`. The integration retains existing Home Assistant entities, configuration and automations rather than deleting and recreating the device.
 

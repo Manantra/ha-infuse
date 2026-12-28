@@ -67,6 +67,8 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
         # Keep the last validated name without modifying the HA config entry.
         self._service_name: str | None = entry.data.get(CONF_DISCOVERY_NAME)
         self._service_hostname: str | None = entry.data.get(CONF_SERVICE_HOSTNAME)
+        # Services currently announced by any Infuse device on the network.
+        self._announced_services: set[str] = set()
         self._loaded_settings = self._entry_settings()
         self._unloading = False
         # Cleared by async_first_refresh while Home Assistant is setting up.
@@ -184,8 +186,12 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
 
     def _on_bonjour_change(self, zeroconf, service_type, name, state_change) -> None:
         """Browser callbacks run in the HA event loop, never in an HTTP poll."""
-        if self._unloading or state_change is ServiceStateChange.Removed:
+        if self._unloading:
             return
+        if state_change is ServiceStateChange.Removed:
+            self._announced_services.discard(name)
+            return
+        self._announced_services.add(name)
         # A resumed app may advertise a new instance name. Resolve only
         # _infuse-np services, and require the original host for renamed ones.
         self._bonjour_pending.add(name)
@@ -317,26 +323,35 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
 
         host = await async_resolve_host_ip(self.client.endpoint[0])
         service = self._service_name
+        # Phones of the same type swap names depending on which starts first, so
+        # look for this device's host under every announced name. One lookup per
+        # name: HA has a single shared Zeroconf, asking twice only costs time.
+        names = [service] if service else []
+        names += sorted(self._announced_services - set(names))
+        found = await asyncio.gather(
+            *(async_resolve_service(self.hass, name, host) for name in names)
+        )
+        address_taken = False
+        for name, resolved in zip(names, found, strict=True):
+            if resolved is None:
+                continue
+            if not self._is_own_service(name, resolved.endpoint[0], resolved.hostname, host):
+                address_taken |= resolved.endpoint[0] == host
+                continue
+            playback = await self._async_probe_endpoint(
+                resolved.endpoint, "home_assistant", tried, host, is_current=is_current,
+            )
+            if playback is not None:
+                self._remember_service(name, resolved.hostname)
+                return playback
+        if address_taken:
+            # Another configured device has this address now. Asking the
+            # address directly would only find that device again.
+            self.last_resolution = "address_used_by_other_device"
+            raise UpdateFailed(
+                "The address now belongs to another Infuse device"
+            ) from original_error
         if service:
-            # Only one lookup: HA has a single shared Zeroconf, so asking twice
-            # just waits another three seconds for the same answer.
-            resolved = await async_resolve_service(self.hass, service, host)
-            if resolved is not None and self._is_own_service(
-                service, resolved.endpoint[0], resolved.hostname, host,
-            ):
-                playback = await self._async_probe_endpoint(
-                    resolved.endpoint, "home_assistant", tried, host, is_current=is_current,
-                )
-                if playback is not None:
-                    self._remember_service(service, resolved.hostname)
-                    return playback
-            elif resolved is not None and resolved.endpoint[0] == host:
-                # Another configured device has this address now. Asking the
-                # address directly would only find that device again.
-                self.last_resolution = "address_used_by_other_device"
-                raise UpdateFailed(
-                    "The address now belongs to another Infuse device"
-                ) from original_error
             # A direct SRV query also works on HAOS installations that miss
             # multicast responses after Infuse changes its ephemeral port.
             endpoint = await async_resolve_unicast(service, host)
