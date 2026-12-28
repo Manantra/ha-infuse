@@ -107,6 +107,14 @@ test('all eight combinations of three independently toggleable tiles', () => {
   }
 });
 
+test('the whole poster is shown, and only its blurred backdrop is cropped', () => {
+  const html = card({}, 'paused').shadowRoot.innerHTML;
+  assert.match(html, /<img class="cover" src="[^"]+" alt="Cover">/);
+  assert.match(html, /\.cover\{[^}]*object-fit:contain/);
+  assert.match(html, /\.art\{[^}]*blur/);
+  assert.doesNotMatch(card({}, 'idle').shadowRoot.innerHTML, /class="cover"|class="card withcover"/);
+});
+
 test('play and pause status remains visible even if status tile is disabled', () => {
   for (const [state, label] of [['playing', 'Läuft'], ['paused', 'Pausiert']]) {
     const element = card({show_status: false, show_progress: false, show_remaining: false}, state);
