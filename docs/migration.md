@@ -31,7 +31,7 @@ Home Assistant does not let the integration automatically edit `configuration.ya
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /api/infuse/cards/infuse-dashboard-cards.js?v=0.2.17
+    - url: /api/infuse/cards/infuse-dashboard-cards.js?v=0.2.18
       type: module
 ```
 

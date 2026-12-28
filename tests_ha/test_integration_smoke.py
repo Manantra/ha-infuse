@@ -135,7 +135,7 @@ async def test_real_home_assistant_reconfigure_preserves_device_and_options(hass
         assert entry.data["port"] == 59801
         assert entry.options["tmdb_token"] == "private-token"
         diagnostics = await async_get_config_entry_diagnostics(hass, entry)
-        assert diagnostics["integration_version"] == "0.2.17"
+        assert diagnostics["integration_version"] == "0.2.18"
         assert "private-token" not in str(diagnostics)
         after = {
             entity.entity_id for entity in registry.entities.values()
