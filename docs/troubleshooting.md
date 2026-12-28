@@ -32,7 +32,7 @@ Infuse Now Playing polls the read-only `GET /nowplaying` endpoint. It monitors B
 
 An offline device can remain configured and be represented as `unavailable`. The integration retains existing Home Assistant entities, configuration and automations rather than deleting and recreating the device.
 
-Useful diagnostics include `connected`, `active_port`, `last_bonjour_resolution`, `recovery_attempts`, `last_connection_error`, `last_successful_contact`, `service_name_changed`, and `tmdb_configured`. `no_reachable_new_endpoint` means available recovery methods could not find a working HTTP listener. Credentials and device addresses are redacted from the integration's diagnostics.
+Useful diagnostics include `connected`, `active_port`, `last_bonjour_resolution`, `recovery_attempts`, `last_connection_error`, `last_successful_contact`, `service_name_changed`, `service_hostname_known`, and `tmdb_configured`. `no_reachable_new_endpoint` means available recovery methods could not find a working HTTP listener. `address_used_by_other_device` means your router gave this device's last address to another configured Infuse device; it is found again once Infuse is opened on it. Credentials and device addresses are redacted from the integration's diagnostics.
 
 ## Dashboard cards not showing or still using an old version
 

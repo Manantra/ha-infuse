@@ -156,7 +156,7 @@ async def test_bonjour_confirmation_refreshes_port_and_accepts_token(flow_module
     }
     checked_ports = []
 
-    async def resolves(_hass, _name, host, *, fresh):
+    async def resolves(_hass, _name, host, *, fresh, hostname=None):
         assert fresh is True
         return host, 59083
 
@@ -182,7 +182,7 @@ async def test_bonjour_confirmation_no_token_retains_local_only_flow(flow_module
     flow._discovered = {"host": "127.0.0.1", "port": 5000, "name": "Infuse",
                         "discovery_name": "Infuse._infuse-np._tcp.local."}
 
-    async def resolves(_hass, _name, host, *, fresh):
+    async def resolves(_hass, _name, host, *, fresh, hostname=None):
         return host, 5000
 
     async def tests(_host, _port):
@@ -381,22 +381,18 @@ async def test_bonjour_discovery_no_longer_schedules_duplicate_reload(flow_modul
         data={"host": "192.168.1.2", "port": 59001,
               "discovery_name": "Original._infuse-np._tcp.local."},
     )
-    async def existing_id(uid):
-        return entry
-    flow.async_set_unique_id = existing_id
-    captured = {}
-    def abort_if_configured(**kwargs):
-        captured.update(kwargs)
-        # Real HA throws AbortFlow here when a configured entry exists.
-        raise RuntimeError("already_configured")
-    flow._abort_if_unique_id_configured = abort_if_configured
-    with pytest.raises(RuntimeError, match="already_configured"):
-        await flow.async_step_zeroconf(SimpleNamespace(
-            host="192.168.1.2", port=59004,
-            name="Original._infuse-np._tcp.local.",
-        ))
-    assert captured["updates"] == {"host": "192.168.1.2", "port": 59004}
-    assert captured["reload_on_update"] is False
+    updates = []
+    # Without an async_reload double, asking for a second reload would fail.
+    flow.hass = SimpleNamespace(data={}, config_entries=SimpleNamespace(
+        async_update_entry=lambda target, **kwargs: updates.append((target, kwargs)),
+    ))
+    flow._async_current_entries = lambda: [entry]
+    result = await flow.async_step_zeroconf(SimpleNamespace(
+        host="192.168.1.2", port=59004,
+        name="Original._infuse-np._tcp.local.",
+    ))
+    assert result["reason"] == "already_configured"
+    assert updates == [(entry, {"data": {**entry.data, "port": 59004}})]
 
 
 @pytest.mark.asyncio
@@ -512,7 +508,7 @@ async def test_discovery_falls_back_to_verified_fresh_endpoint_if_direct_srv_sta
     async def direct(name, host):
         return host, 59002  # Direct service DNS-SD returns an unreachable port.
 
-    async def fresh(_hass, _name, host, *, fresh):
+    async def fresh(_hass, _name, host, *, fresh, hostname=None):
         assert fresh is True
         return host, 59003
 
@@ -540,7 +536,7 @@ async def test_discovery_does_not_register_unreachable_bonjour_endpoint(flow_mod
     async def direct(name, host):
         return host, 59002
 
-    async def fresh(_hass, _name, host, *, fresh):
+    async def fresh(_hass, _name, host, *, fresh, hostname=None):
         return host, 59001
 
     async def unavailable(host, port):
@@ -564,7 +560,7 @@ async def test_discovery_unicast_timeout_uses_fresh_bonjour_endpoint(flow_module
     }
     called = []
 
-    async def fresh(_hass, _name, host, *, fresh):
+    async def fresh(_hass, _name, host, *, fresh, hostname=None):
         called.append(fresh)
         return host, 59003
 
@@ -593,7 +589,7 @@ async def test_preview_then_submit_can_fall_back_to_original_working_port(flow_m
     async def stale_direct(name, host):
         return host, 59096  # Unreachable port, even though original is alive.
 
-    async def missing_fresh(_hass, _name, _host, *, fresh):
+    async def missing_fresh(_hass, _name, _host, *, fresh, hostname=None):
         assert fresh is True
         return None
 

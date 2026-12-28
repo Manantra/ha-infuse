@@ -34,6 +34,7 @@ async def test_diagnostics_distinguish_missing_api_from_moved_port(monkeypatch):
         recovery_attempts=19,last_connection_error="ClientConnectorError",
         last_successful_contact="2026-11-09T00:00:00+00:00",
         _service_name="New._infuse-np._tcp.local.",
+        _service_hostname=None,
         update_interval=SimpleNamespace(total_seconds=lambda:5),
         last_update_success=False,
         _artwork_cache={"cached": (1.0, "url")},

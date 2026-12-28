@@ -20,10 +20,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import InfuseClient
-from .discovery import SERVICE_TYPE, async_resolve_endpoint, async_resolve_host_ip
+from .discovery import SERVICE_TYPE, async_resolve_host_ip, async_resolve_service
 from .unicast_discovery import async_discover_unicast_services, async_resolve_unicast
 from .const import (
-    CONF_DISCOVERY_NAME, CONF_HOST, CONF_LANGUAGE, CONF_PORT, CONF_TMDB_TOKEN,
+    CONF_DISCOVERY_NAME, CONF_HOST, CONF_LANGUAGE, CONF_PORT, CONF_SERVICE_HOSTNAME,
+    CONF_TMDB_TOKEN,
     DOMAIN, default_language,
     EVENT_MEDIA_CHANGED, EVENT_PLAYBACK_FINISHED, EVENT_PLAYBACK_IDLE, EVENT_PLAYBACK_PAUSED,
     EVENT_PLAYBACK_RESUMED, EVENT_PLAYBACK_STARTED, EVENT_STATE_CHANGED,
@@ -65,6 +66,7 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
         # Bonjour can re-register a different instance name when Infuse resumes.
         # Keep the last validated name without modifying the HA config entry.
         self._service_name: str | None = entry.data.get(CONF_DISCOVERY_NAME)
+        self._service_hostname: str | None = entry.data.get(CONF_SERVICE_HOSTNAME)
         self._loaded_settings = self._entry_settings()
         self._unloading = False
         # Cleared by async_first_refresh while Home Assistant is setting up.
@@ -101,6 +103,7 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
         if self._entry_settings() != self._loaded_settings:
             return False
         self._service_name = self.entry.data.get(CONF_DISCOVERY_NAME)
+        self._service_hostname = self.entry.data.get(CONF_SERVICE_HOSTNAME)
         endpoint = self.entry.data[CONF_HOST], self.entry.data[CONF_PORT]
         if endpoint == self.client.endpoint:
             return True
@@ -124,6 +127,49 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
             self._update_endpoint(endpoint)
         await self.async_refresh()
         return True
+
+    def _is_own_service(
+        self, name: str, address: str, hostname: str | None, own_address: str,
+    ) -> bool:
+        """Tell this device's announcement from a namesake's.
+
+        Two iPhones are both called "Infuse (iPhone)", so the service name
+        alone proves nothing. The same host name or address does.
+        """
+        if hostname is not None and hostname == self._service_hostname:
+            return True
+        if address == own_address:
+            # Same address, new name: renamed, unless the router gave the
+            # address to a device that has its own entry.
+            return hostname is None or not any(
+                other.data.get(CONF_SERVICE_HOSTNAME) == hostname
+                for other in self.hass.config_entries.async_entries(DOMAIN)
+                if other.entry_id != self.entry.entry_id
+            )
+        # Entries from older versions have no host name yet. A working device
+        # has not moved; an offline one may have, so follow its name as before.
+        return (
+            self._service_hostname is None and not self.last_update_success
+            and self._service_name is not None
+            and name.casefold() == self._service_name.casefold()
+        )
+
+    def _remember_service(self, name: str, hostname: str | None) -> None:
+        """Keep the verified identity, also across restarts for discovered devices."""
+        self._service_name = name
+        if hostname is None:
+            return
+        self._service_hostname = hostname
+        data = self.entry.data
+        if CONF_DISCOVERY_NAME not in data or (
+            data[CONF_DISCOVERY_NAME], data.get(CONF_SERVICE_HOSTNAME)
+        ) == (name, hostname):
+            return
+        host, port = self.client.endpoint
+        self.hass.config_entries.async_update_entry(self.entry, data={
+            **data, CONF_HOST: host, CONF_PORT: port,
+            CONF_DISCOVERY_NAME: name, CONF_SERVICE_HOSTNAME: hostname,
+        })
 
     async def async_start_bonjour_updates(self) -> None:
         """Track Infuse after foregrounding, including manually added devices."""
@@ -160,20 +206,17 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
                     return
                 before = self.client.endpoint
                 address = await async_resolve_host_ip(before[0])
-                endpoint = self._keep_hostname(address, await async_resolve_endpoint(
-                    self.hass, name, address, fresh=False,
-                ))
-                if endpoint is None:
+                resolved = await async_resolve_service(self.hass, name, address)
+                if resolved is None or not self._is_own_service(
+                    name, resolved.endpoint[0], resolved.hostname, address,
+                ):
                     continue
-                # Exact service name may legitimately move to a new IP.
-                # A renamed service may only be associated if its IP matches
-                # the device that was already configured by the user.
+                endpoint = self._keep_hostname(address, resolved.endpoint)
                 same_service = bool(
                     self._service_name and name.casefold() == self._service_name.casefold()
                 )
-                if not same_service and endpoint[0] != self.client.endpoint[0]:
-                    continue
                 if endpoint == self.client.endpoint and same_service and self.last_update_success:
+                    self._remember_service(name, resolved.hostname)
                     continue
                 try:
                     await InfuseClient(self.session, *endpoint).get_now_playing()
@@ -185,8 +228,8 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
                     self._bonjour_pending.add(name)
                     continue
                 changed = self._update_endpoint(endpoint)
-                self._service_name = name
                 if not self._unloading:
+                    self._remember_service(name, resolved.hostname)
                     self.last_resolution = "bonjour_event"
                     if changed or not self.last_update_success:
                         await self.async_request_refresh()
@@ -277,12 +320,23 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
         if service:
             # Only one lookup: HA has a single shared Zeroconf, so asking twice
             # just waits another three seconds for the same answer.
-            endpoint = await async_resolve_endpoint(self.hass, service, host, fresh=False)
-            playback = await self._async_probe_endpoint(
-                endpoint, "home_assistant", tried, host, is_current=is_current,
-            )
-            if playback is not None:
-                return playback
+            resolved = await async_resolve_service(self.hass, service, host)
+            if resolved is not None and self._is_own_service(
+                service, resolved.endpoint[0], resolved.hostname, host,
+            ):
+                playback = await self._async_probe_endpoint(
+                    resolved.endpoint, "home_assistant", tried, host, is_current=is_current,
+                )
+                if playback is not None:
+                    self._remember_service(service, resolved.hostname)
+                    return playback
+            elif resolved is not None and resolved.endpoint[0] == host:
+                # Another configured device has this address now. Asking the
+                # address directly would only find that device again.
+                self.last_resolution = "address_used_by_other_device"
+                raise UpdateFailed(
+                    "The address now belongs to another Infuse device"
+                ) from original_error
             # A direct SRV query also works on HAOS installations that miss
             # multicast responses after Infuse changes its ephemeral port.
             endpoint = await async_resolve_unicast(service, host)

@@ -6,7 +6,7 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from conftest import PACKAGE_NAME, model
+from conftest import PACKAGE_NAME, model, patch_resolver
 
 
 @pytest.mark.asyncio
@@ -74,7 +74,7 @@ async def test_coordinator_recovers_from_new_bonjour_port(monkeypatch):
         lookups.append((name, host, fresh))
         return (host, 59083)
 
-    monkeypatch.setattr(coordinator_module, "async_resolve_endpoint", resolve)
+    patch_resolver(monkeypatch, coordinator_module, resolve)
     client = Client()
 
     class Candidate:

@@ -5,6 +5,9 @@ CONF_HOST = "host"
 CONF_PORT = "port"
 CONF_NAME = "name"
 CONF_DISCOVERY_NAME = "discovery_name"
+# mDNS host name of the device, e.g. "living-room.local". Infuse names its
+# service after the device type, so only this tells two iPhones apart.
+CONF_SERVICE_HOSTNAME = "service_hostname"
 CONF_POLL_INTERVAL = "poll_interval"
 CONF_TMDB_TOKEN = "tmdb_token"
 CONF_CLEAR_TMDB_TOKEN = "clear_tmdb_token"

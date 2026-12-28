@@ -9,6 +9,7 @@ import pytest
 from homeassistant.const import EVENT_STATE_CHANGED
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.infuse.discovery import ResolvedService
 from custom_components.infuse.model import InfuseItem, Playback
 
 BASE = "custom_components.infuse."
@@ -23,7 +24,7 @@ def no_network():
     """Keep every Bonjour and DNS-SD lookup off the real network."""
     with (
         patch(BASE + "coordinator.InfuseCoordinator.async_start_bonjour_updates", new_callable=AsyncMock),
-        patch(BASE + "coordinator.async_resolve_endpoint", new_callable=AsyncMock, return_value=None),
+        patch(BASE + "coordinator.async_resolve_service", new_callable=AsyncMock, return_value=None),
         patch(BASE + "coordinator.async_resolve_unicast", new_callable=AsyncMock, return_value=None),
         patch(BASE + "coordinator.async_discover_unicast_services", new_callable=AsyncMock, return_value=()),
         patch(BASE + "config_flow.async_resolve_unicast", new_callable=AsyncMock, return_value=None),
@@ -209,7 +210,7 @@ async def test_offline_device_does_not_delay_startup_with_recovery(hass):
 
     async def slow_lookup(*_args, **_kwargs):
         await release.wait()
-        return ("127.0.0.1", 59901)
+        return ResolvedService(("127.0.0.1", 59901), None)
 
     async def only_new_port(client):
         if client.endpoint[1] != 59901:
@@ -218,7 +219,7 @@ async def test_offline_device_does_not_delay_startup_with_recovery(hass):
 
     with (
         patch(API, only_new_port),
-        patch(BASE + "coordinator.async_resolve_endpoint", side_effect=slow_lookup) as lookup,
+        patch(BASE + "coordinator.async_resolve_service", side_effect=slow_lookup) as lookup,
     ):
         assert await asyncio.wait_for(hass.config_entries.async_setup(entry.entry_id), 2)
         assert player(hass).state == "unavailable"
@@ -238,7 +239,7 @@ async def test_unloading_during_background_recovery_is_clean(hass):
 
     with (
         patch(API, new_callable=AsyncMock, side_effect=aiohttp.ClientConnectionError),
-        patch(BASE + "coordinator.async_resolve_endpoint", side_effect=hang),
+        patch(BASE + "coordinator.async_resolve_service", side_effect=hang),
     ):
         assert await asyncio.wait_for(hass.config_entries.async_setup(entry.entry_id), 2)
         await asyncio.wait_for(waiting.wait(), 2)
@@ -518,8 +519,8 @@ async def test_recovery_uses_endpoint_found_meanwhile(hass):
 
     with (
         patch(API, api),
-        patch(BASE + "coordinator.async_resolve_endpoint", new_callable=AsyncMock,
-              return_value=("127.0.0.1", 59901)),
+        patch(BASE + "coordinator.async_resolve_service", new_callable=AsyncMock,
+              return_value=ResolvedService(("127.0.0.1", 59901), None)),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         coordinator = hass.data["infuse"][entry.entry_id]
