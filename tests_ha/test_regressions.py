@@ -50,10 +50,10 @@ def player(hass):
     return hass.states.async_all("media_player")[0]
 
 
-async def discover(hass, port, host="127.0.0.1"):
+async def discover(hass, port, host="127.0.0.1", hostname=None):
     result = await hass.config_entries.flow.async_init(
         "infuse", context={"source": "zeroconf"},
-        data=SimpleNamespace(host=host, port=port, name=SERVICE),
+        data=SimpleNamespace(host=host, port=port, name=SERVICE, hostname=hostname),
     )
     await hass.async_block_till_done()
     return result
@@ -182,9 +182,10 @@ async def test_stale_announcement_keeps_working_endpoint(hass):
 
 async def test_offline_device_follows_new_address_from_entry(hass):
     entry = add_entry(hass, discovered=True)
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "service_hostname": "tv.local"})
     with patch(API, new_callable=AsyncMock, side_effect=aiohttp.ClientConnectionError):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        await discover(hass, 59901, host="127.0.0.2")
+        await discover(hass, 59901, host="127.0.0.2", hostname="tv.local.")
         assert hass.data["infuse"][entry.entry_id].client.endpoint == ("127.0.0.2", 59901)
 
 

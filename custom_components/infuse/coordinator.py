@@ -130,13 +130,12 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
         await self.async_refresh()
         return True
 
-    def _is_own_service(
-        self, name: str, address: str, hostname: str | None, own_address: str,
-    ) -> bool:
+    def _is_own_service(self, address: str, hostname: str | None, own_address: str) -> bool:
         """Tell this device's announcement from a namesake's.
 
         Two iPhones are both called "Infuse (iPhone)", so the service name
-        alone proves nothing. The same host name or address does.
+        alone proves nothing. The same host name or address does. Entries from
+        older versions learn their host name at the stored address.
         """
         if hostname is not None and hostname == self._service_hostname:
             return True
@@ -148,13 +147,7 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
                 for other in self.hass.config_entries.async_entries(DOMAIN)
                 if other.entry_id != self.entry.entry_id
             )
-        # Entries from older versions have no host name yet. A working device
-        # has not moved; an offline one may have, so follow its name as before.
-        return (
-            self._service_hostname is None and not self.last_update_success
-            and self._service_name is not None
-            and name.casefold() == self._service_name.casefold()
-        )
+        return False
 
     def _remember_service(self, name: str, hostname: str | None) -> None:
         """Keep the verified identity, also across restarts for discovered devices."""
@@ -214,7 +207,7 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
                 address = await async_resolve_host_ip(before[0])
                 resolved = await async_resolve_service(self.hass, name, address)
                 if resolved is None or not self._is_own_service(
-                    name, resolved.endpoint[0], resolved.hostname, address,
+                    resolved.endpoint[0], resolved.hostname, address,
                 ):
                     continue
                 endpoint = self._keep_hostname(address, resolved.endpoint)
@@ -335,7 +328,7 @@ class InfuseCoordinator(DataUpdateCoordinator[Playback]):
         for name, resolved in zip(names, found, strict=True):
             if resolved is None:
                 continue
-            if not self._is_own_service(name, resolved.endpoint[0], resolved.hostname, host):
+            if not self._is_own_service(resolved.endpoint[0], resolved.hostname, host):
                 address_taken |= resolved.endpoint[0] == host
                 continue
             playback = await self._async_probe_endpoint(

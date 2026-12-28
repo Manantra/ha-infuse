@@ -12,6 +12,7 @@ import pytest
 from zeroconf import ServiceStateChange
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.infuse.diagnostics import async_get_config_entry_diagnostics
 from custom_components.infuse.discovery import ResolvedService
 from custom_components.infuse.model import InfuseItem, Playback
 
@@ -139,16 +140,37 @@ async def test_existing_entry_learns_from_bonjour_event(hass, network):
     assert hass.data["infuse"][entry.entry_id] is coordinator
 
 
-async def test_entry_without_host_name(hass, network):
-    """Online: another address is another device. Offline: follow it as before."""
-    entry = await add(hass, network, hostname=None)
+@pytest.mark.parametrize("path", ["discovery", "event", "recovery"])
+@pytest.mark.parametrize("online", [True, False])
+async def test_upgraded_entry_is_not_claimed_by_namesake(hass, network, online, path):
+    """Right after the upgrade the host name is unknown and phones often sleep."""
+    entry = await add(hass, network, hostname=None, online=online)
+    coordinator = hass.data["infuse"][entry.entry_id]
     network.online.add(("192.0.2.20", 2))
-    assert (await discover(hass, "192.0.2.20", 2, OTHER))["type"] == "form"
+    network.services[NAME] = ResolvedService(("192.0.2.20", 2), OTHER)
+    if path == "discovery":
+        assert (await discover(hass, "192.0.2.20", 2, OTHER))["type"] == "form"
+    elif path == "event":
+        coordinator._on_bonjour_change(None, None, NAME, ServiceStateChange.Added)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator._last_rediscovery = float("-inf")
+    await coordinator.async_refresh()
     assert endpoint(hass, entry) == ("192.0.2.10", 1)
-    network.online.discard(("192.0.2.10", 1))
-    await hass.data["infuse"][entry.entry_id].async_refresh()
-    assert (await discover(hass, "192.0.2.30", 3, OWN))["reason"] == "already_configured"
-    assert entry.data["host"] == "192.0.2.30"
+    assert "service_hostname" not in entry.data
+    # Its own device is recognized by the stored address, on any port.
+    network.online.add(("192.0.2.10", 7))
+    assert (await discover(hass, "192.0.2.10", 7, OWN))["reason"] == "already_configured"
+    assert endpoint(hass, entry) == ("192.0.2.10", 7)
+    assert entry.data["service_hostname"] == OWN
+
+
+async def test_diagnostics_do_not_reveal_the_host_name(hass, network):
+    network.online.add(("192.0.2.20", 2))
+    form = await discover(hass, "192.0.2.20", 2, "iPhone-von-Anna.local")
+    entry = (await hass.config_entries.flow.async_configure(form["flow_id"], {}))["result"]
+    await hass.async_block_till_done()
+    result = await async_get_config_entry_diagnostics(hass, entry)
+    assert "anna" not in str(result).casefold()
 
 
 @pytest.mark.parametrize("path", ["event", "recovery"])

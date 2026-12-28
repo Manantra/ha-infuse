@@ -146,7 +146,7 @@ class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if hostname:
             found[CONF_SERVICE_HOSTNAME] = hostname
 
-        known = self._find_discovered_entry(service_name, host, hostname)
+        known = self._find_discovered_entry(host, hostname)
         if known is not None:
             # The entry's update listener follows the new endpoint in place.
             self.hass.config_entries.async_update_entry(known, data={**known.data, **found})
@@ -169,7 +169,7 @@ class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return await self.async_step_confirm()
 
     def _find_discovered_entry(
-        self, service_name: str, host: str, hostname: str | None,
+        self, host: str, hostname: str | None,
     ) -> config_entries.ConfigEntry | None:
         """Find the entry of the announcing device, not of a namesake."""
         entries = [
@@ -181,17 +181,6 @@ class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return entry
         for entry in entries:
             if entry.data.get(CONF_HOST) == host:
-                return entry
-        loaded = getattr(self.hass, "data", {}).get(DOMAIN, {})
-        for entry in entries:
-            coordinator = loaded.get(entry.entry_id)
-            online = coordinator is not None and coordinator.last_update_success
-            # Entries from older versions have no host name yet. Follow the
-            # service name only while the device is offline and may have moved.
-            if (
-                not entry.data.get(CONF_SERVICE_HOSTNAME) and not online
-                and entry.data[CONF_DISCOVERY_NAME].lower() == service_name.lower()
-            ):
                 return entry
         return None
 
