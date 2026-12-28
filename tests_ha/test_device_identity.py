@@ -213,3 +213,35 @@ async def test_address_reused_by_another_configured_device(hass, network, path):
     network.online.add(("192.0.2.11", 9))
     assert (await discover(hass, "192.0.2.11", 9, OWN))["reason"] == "already_configured"
     assert endpoint(hass, entry) == ("192.0.2.11", 9)
+
+
+@pytest.mark.parametrize(("service", "hostname", "title"), [
+    ("Infuse (iPhone)", "iPhone-von-Anna.local", "Infuse (iPhone) – iPhone-von-Anna"),
+    # The number only reflects who started second and may move to another device.
+    ("Infuse (iPhone) (2)", "iPhone-von-Ben.local", "Infuse (iPhone) – iPhone-von-Ben"),
+    # Macs already carry their host name.
+    ("Infuse (macbook-pro)", "MacBook-Pro.local", "Infuse (macbook-pro)"),
+    ("Infuse (iPhone)", None, "Infuse (iPhone)"),
+])
+async def test_every_discovered_device_is_named_after_its_host(hass, network, service, hostname, title):
+    network.online.add(("192.0.2.20", 2))
+    form = await discover(hass, "192.0.2.20", 2, hostname, f"{service}._infuse-np._tcp.local.")
+    assert form["description_placeholders"]["name"] == title
+    result = await hass.config_entries.flow.async_configure(form["flow_id"], {})
+    await hass.async_block_till_done()
+    assert result["title"] == title
+
+
+async def test_phones_that_swap_service_names_keep_their_entries(hass, network):
+    """Seen on real devices: whichever phone starts second becomes "(2)"."""
+    first = await add(hass, network)
+    network.online.add(("192.0.2.20", 2))
+    form = await discover(hass, "192.0.2.20", 2, OTHER, NAME_2)
+    second = (await hass.config_entries.flow.async_configure(form["flow_id"], {}))["result"]
+    await hass.async_block_till_done()
+    network.online = {("192.0.2.10", 3), ("192.0.2.20", 4)}
+    await discover(hass, "192.0.2.20", 4, OTHER, NAME)
+    await discover(hass, "192.0.2.10", 3, OWN, NAME_2)
+    assert endpoint(hass, first) == ("192.0.2.10", 3)
+    assert endpoint(hass, second) == ("192.0.2.20", 4)
+    assert len(hass.config_entries.async_entries("infuse")) == 2

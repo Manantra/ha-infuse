@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 
 import aiohttp
 import voluptuous as vol
@@ -54,6 +55,16 @@ async def _same_host(first: str, second: str) -> bool:
     except ValueError:
         pass
     return await async_resolve_host_ip(first) == await async_resolve_host_ip(second)
+
+
+def _device_name(service_name: str, hostname: str | None) -> str:
+    """Name a device so that two phones of the same type can be told apart."""
+    name = service_name.split("._infuse-np._tcp.")[0]
+    host = (hostname or "").rstrip(".").removesuffix(".local")
+    if not host or host.casefold() in name.casefold():
+        return name
+    # mDNS numbers namesakes by start order, so "(2)" would soon be wrong.
+    return f"{re.sub(r' \(\d+\)$', '', name)} – {host}"
 
 
 class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -130,7 +141,7 @@ class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         port = discovery_info.port
         service_name = discovery_info.name
         hostname = normalize_hostname(getattr(discovery_info, "hostname", None))
-        name = service_name.split("._infuse-np._tcp.")[0]
+        name = _device_name(service_name, getattr(discovery_info, "hostname", None))
         found = {CONF_HOST: host, CONF_PORT: port, CONF_DISCOVERY_NAME: service_name}
         if hostname:
             found[CONF_SERVICE_HOSTNAME] = hostname
@@ -152,7 +163,6 @@ class InfuseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             # Another device of the same type, e.g. a second iPhone.
             await self.async_set_unique_id(f"service:{service_name.lower()}@{hostname}")
             self._abort_if_unique_id_configured()
-            name = f"{name} – {hostname.removesuffix('.local')}"
         self._discovered = {**found, CONF_NAME: name}
         self._initial_discovered_endpoint = (host, port)
         self.context["title_placeholders"] = {"name": name}
